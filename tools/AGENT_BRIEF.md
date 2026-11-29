@@ -9,6 +9,12 @@ You turn recipes into this app's JSON format. The orchestrator gives you a list 
 2. Finished examples:
    - HelloFresh: `recipes/asian-style-meatballs.json` + its verbatim transcript `transcripts/asian-style-meatballs.md`
    - Gousto: `recipes/aubergine-yasai-curry.json` + `transcripts/aubergine-yasai-curry.md`
+   - HelloFresh web: `recipes/creamy-cajun-chicken-penne.json` + `transcripts/creamy-cajun-chicken-penne.md`
+
+## Cloud session (Linux, no PC)
+If the repo is at `/home/user/recipes` instead: use `python3`, bash and forward slashes. Only the web example above
+exists there (the card examples are on the PC), so copy its style exactly. Output goes to the same folders; the
+orchestrator bundles it for the PC.
 3. `tools/ingredients.json`: canonical names already in use. Reuse them. Don't edit this file; report new aliases instead.
 
 ## Card inputs (`work/card-NNN/`)

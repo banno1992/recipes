@@ -1,10 +1,10 @@
 """Pick top-rated HelloFresh UK recipes to import.
 
   python tools/hf_pick.py [--n 30] [--min-ratings 250] [--match "chicken|beef|mince|meatball"]
-                          [--exclude "meat-free|veggie|plant|sausage"]
+                          [--exclude "meat-free|veggie|plant|sausage"] [--pages "pasta-recipes,rice-recipes"]
 
 Reads HelloFresh's public category pages (the recipe lists embedded in each page),
-keeps recipes whose name matches --match, have at least --min-ratings ratings,
+keeps recipes whose name + headline (the "with ..." line) matches --match, have at least --min-ratings ratings,
 and aren't already in recipes/ (by source URL or by title). Sorts by average rating
 and writes the top --n to work/hf_picks.json (url, name, rating, count).
 Only the listed recipes are used; this doesn't crawl the whole site.
@@ -50,7 +50,9 @@ def main():
     ap.add_argument("--min-ratings", type=int, default=250)
     ap.add_argument("--match", default="chicken|beef|mince|meatball")
     ap.add_argument("--exclude", default="meat-free|veggie|plant|sausage")
+    ap.add_argument("--pages", default="", help="extra comma-separated category slugs, e.g. pasta-recipes,rice-recipes")
     a = ap.parse_args()
+    pages = PAGES + [x.strip() for x in a.pages.split(",") if x.strip()]
 
     have_urls, have_titles = set(), set()
     for p in glob.glob(os.path.join(ROOT, "recipes", "*.json")):
@@ -60,9 +62,9 @@ def main():
             have_urls.add(r["source"]["url"].split("?")[0])
 
     seen = {}
-    for slug in PAGES:
+    for slug in pages:
         for r in listing(slug):
-            if not isinstance(r.get("websiteUrl"), str) or not r.get("name"):
+            if not isinstance(r.get("websiteUrl"), str) or not isinstance(r.get("name"), str):
                 continue
             seen.setdefault(r["websiteUrl"].split("?")[0], r)
     picks, names = [], set()
@@ -70,18 +72,19 @@ def main():
         name = r["name"].strip()
         if r.get("isAddon") or (r.get("ratingsCount") or 0) < a.min_ratings:
             continue
-        if not re.search(a.match, name, re.I) or re.search(a.exclude, name, re.I):
+        full = name + " " + (r["headline"] if isinstance(r.get("headline"), str) else "")
+        if not re.search(a.match, full, re.I) or re.search(a.exclude, full, re.I):
             continue
         if url in have_urls or norm(name) in have_titles or norm(name) in names:
             continue
         names.add(norm(name))
-        picks.append({"url": url, "name": name, "rating": round(r.get("adjustedRating") or 0, 2), "count": r["ratingsCount"]})
+        picks.append({"url": url, "name": name, "headline": full[len(name):].strip(), "rating": round(r.get("adjustedRating") or 0, 2), "count": r["ratingsCount"]})
     picks.sort(key=lambda x: (-x["rating"], -x["count"]))
     picks = picks[:a.n]
     os.makedirs(os.path.join(ROOT, "work"), exist_ok=True)
     json.dump(picks, open(os.path.join(ROOT, "work", "hf_picks.json"), "w"), indent=1)
     for p in picks:
-        print("%.2f %5d  %s" % (p["rating"], p["count"], p["name"]))
+        print("%.2f %5d  %s %s" % (p["rating"], p["count"], p["name"], p["headline"]))
     print("%d picks -> work/hf_picks.json (from %d listed recipes)" % (len(picks), len(seen)))
 
 

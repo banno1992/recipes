@@ -86,6 +86,14 @@ On request ("import 20 more chicken recipes", etc.):
 3. Review, validate, build and deploy as for cards. Web recipes have `source.type: "web"` and keep the URL so the original can be opened.
 - "Mince" means beef or pork mince. Meat-free and sausage meatballs are excluded by default.
 - Fetch politely: one page at a time per agent, and no crawling beyond the listed recipes.
+- `--match` is tested against the title plus the "with …" headline, because sides like rice are often only in the headline. `--pages` adds category slugs (e.g. `pasta-recipes,thai-recipes`); `rice-recipes` and `chicken-pasta-recipes` don't carry listings.
+
+### Importing in a cloud session (PC off)
+
+A claude.ai cloud session has no `.passphrase` and no `recipes/`, so it can't build or check for duplicates. It does the import and review there, then:
+1. `python3 tools/bundle.py pack <name> <ids…>` writes `incoming/<name>.bin`, encrypted with a fresh random key that is printed once. It also includes `incoming/<name>-review.md` if present. Commit and push the .bin to the session's branch, and give the key to the human in chat only.
+2. On the PC: fetch and merge that branch, then run `python tools/bundle.py unpack incoming/<name>.bin <key>`. This skips recipes already in the app and appends the review notes to REVIEW.md. Then validate, build, delete the .bin, and deploy.
+- The cloud environment "recipes" allows www.hellofresh.co.uk and img.hellofresh.com. Other sites must be added to its allowed hosts first.
 
 ### Pilot first
 
