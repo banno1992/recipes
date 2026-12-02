@@ -182,7 +182,7 @@ Plain HTML/CSS/JS with no framework and no build step beyond `tools/build.py`, w
   - Tap the lock on a tile to keep it, and Reroll to replace the unlocked ones.
   - Tap a tile to add it to "This week" and set its servings.
   - Weight the random draw towards recipes not picked recently. Keep the pick history (shared between phones, see Sync), since the main goal is surfacing forgotten favourites.
-- **This week:** the chosen meals with their servings, and a "Shopping list" button.
+- **This week:** the chosen meals with their servings, and a "Shopping list" button. Each meal has an "On shopping list" tick. Untick it (food already in, leftovers) to keep the meal in the week but leave its ingredients off the list. The list shows how many meals are left off.
 - **Shopping list:** combines all chosen meals.
   - Merge items by canonical `name`, converting g↔kg and ml↔l. Keep counts separate from weights.
   - Group by category in supermarket order.
@@ -199,7 +199,7 @@ Plain HTML/CSS/JS with no framework and no build step beyond `tools/build.py`, w
 
 Both phones share one Firestore document (`shared/home`) in the Firebase project `recipes-6a608` (Spark free plan, europe-west2). `sync.js` holds the Firebase config and talks to Firestore; `app.js` keeps localStorage as its working copy and pushes each change through `sync.merge()`/`sync.replace()`.
 
-- **Shared:** `week` (`{id: {servings, t}}`, ordered by `t`), `picks`, `locks` (`{id: true}`), `checks` (`{key: true}`), `history` (`{id: ms}`), `pickSize`.
+- **Shared:** `week` (`{id: {servings, t, skip?}}`, ordered by `t`; `skip: true` = left off the shopping list), `picks`, `locks` (`{id: true}`), `checks` (`{key: true}`), `history` (`{id: ms}`), `pickSize`.
 - **Per phone:** the vault key, default servings, per-recipe servings (`rs.*`) and ticked steps (`done.*`).
 - **Merging:** item-level. Locks, ticks, week items and history merge key by key; `picks` and whole-field clears replace the field. The last write to the same item wins.
 - **Sign-in:** Google, once per phone (popup, redirect fallback). Signing in is optional; signed out, the app works locally as before.

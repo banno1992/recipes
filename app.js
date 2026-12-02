@@ -8,7 +8,7 @@ const store = {
 
 /* ---------- sync (see sync.js) ---------- */
 // Shared: week, picks, locks, checks, history, pickSize. Per phone: key, servings, rs.*, done.*.
-// Firestore shape: week {id: {servings, t}}, locks {id: true}, checks {key: true}, history {id: ms}, picks [ids], pickSize.
+// Firestore shape: week {id: {servings, t, skip?}} (skip: left off the shopping list), locks {id: true}, checks {key: true}, history {id: ms}, picks [ids], pickSize.
 const sync = window.rxSync = {
   DEL: '__rx_delete__',
   status: 'loading', user: null, ready: false,
@@ -18,7 +18,7 @@ const sync = window.rxSync = {
   setStatus(s) { this.status = s; refresh(); },
   localState() {
     const week = {};
-    store.get('week', []).forEach((w, k) => { week[w.id] = { servings: w.servings, t: Date.now() + k }; });
+    store.get('week', []).forEach((w, k) => { week[w.id] = { servings: w.servings, t: Date.now() + k, ...(w.skip ? { skip: true } : {}) }; });
     return {
       week, picks: store.get('picks', []), pickSize: store.get('pickSize', 5),
       locks: Object.fromEntries(store.get('locks', []).map(id => [id, true])),
@@ -33,7 +33,7 @@ const sync = window.rxSync = {
   },
   apply(d) {
     const next = {
-      week: Object.entries(d.week || {}).sort((a, b) => (a[1].t || 0) - (b[1].t || 0)).map(([id, v]) => ({ id, servings: v.servings })),
+      week: Object.entries(d.week || {}).sort((a, b) => (a[1].t || 0) - (b[1].t || 0)).map(([id, v]) => (v.skip ? { id, servings: v.servings, skip: true } : { id, servings: v.servings })),
       picks: d.picks || [], locks: Object.keys(d.locks || {}), checks: d.checks || {}, history: d.history || {},
       pickSize: d.pickSize || store.get('pickSize', 5),
     };
@@ -188,6 +188,16 @@ const week = {
     sync.merge({ week: { [id]: ex ? { servings } : { servings, t: now } }, history: { [id]: now } });
     updateBadge();
   },
+  // Keep a meal in the week but leave its ingredients off the shopping list.
+  setSkip(id, skip) {
+    const w = store.get('week', []);
+    const ex = w.find(x => x.id === id);
+    if (!ex) return;
+    if (skip) ex.skip = true; else delete ex.skip;
+    store.set('week', w);
+    sync.merge({ week: { [id]: { skip: skip ? true : sync.DEL } } });
+  },
+  onList() { return this.all().filter(w => !w.skip); },
   remove(id) { store.set('week', store.get('week', []).filter(x => x.id !== id)); sync.merge({ week: { [id]: sync.DEL } }); updateBadge(); },
   clear() { store.set('week', []); store.set('checks', {}); store.set('picks', []); sync.replace({ week: {}, checks: {}, picks: [] }); updateBadge(); },
 };
@@ -352,10 +362,11 @@ function renderWeek() {
   $view.innerHTML = `${syncBar()}
     <div class="card rows">${w.map(x => {
       const r = BY_ID[x.id];
-      return `<div class="row" data-id="${r.id}">
+      return `<div class="row${x.skip ? ' skipped' : ''}" data-id="${r.id}">
         <a href="#/r/${r.id}"><img class="thumb" src="${esc(r.image)}" alt=""></a>
         <div class="grow"><a href="#/r/${r.id}"><div class="name">${esc(r.title)}</div></a>
-          <div style="margin-top:6px">${stepper(x.servings, true)}</div></div>
+          <div style="margin-top:6px">${stepper(x.servings, true)}</div>
+          <label class="onlist"><input type="checkbox" data-list="${r.id}" ${x.skip ? '' : 'checked'}> On shopping list</label></div>
         <button class="icon-btn" data-rm="${r.id}" aria-label="Remove">${icon.x}</button>
       </div>`;
     }).join('')}</div>
@@ -366,6 +377,7 @@ function renderWeek() {
   bindSyncBar();
   bindStepper($view, (v, b) => { week.set(b.closest('.row').dataset.id, v); renderWeek(); });
   $view.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { week.remove(b.dataset.rm); renderWeek(); });
+  $view.querySelectorAll('input[data-list]').forEach(cb => cb.onchange = () => { week.setSkip(cb.dataset.list, !cb.checked); renderWeek(); });
   $view.querySelector('#clearWeek').onclick = () => {
     if (confirm('Clear all meals from this week?')) { week.clear(); renderWeek(); }
   };
@@ -382,7 +394,7 @@ function unitKind(u) {
 }
 function buildList() {
   const items = {};
-  for (const w of week.all()) {
+  for (const w of week.onList()) {
     const r = BY_ID[w.id];
     for (const ing of r.ingredients) {
       if (ing.staple) continue;
@@ -420,14 +432,18 @@ function listGroups() {
 function renderList() {
   setHeader('Shopping list', 'list');
   const groups = listGroups();
+  const skipped = week.all().length - week.onList().length;
+  const left = skipped ? ` · ${skipped} left off (<a href="#/week">change</a>)` : '';
   if (!groups.length) {
-    $view.innerHTML = `<div class="empty">Add meals to this week first.<br><a class="btn" href="#/">Pick meals</a></div>`;
+    $view.innerHTML = skipped
+      ? `<div class="empty">Every meal this week is left off the list.<br><a class="btn" href="#/week">This week</a></div>`
+      : `<div class="empty">Add meals to this week first.<br><a class="btn" href="#/">Pick meals</a></div>`;
     return;
   }
   const checks = store.get('checks', {});
-  const n = week.all().length;
+  const n = week.onList().length;
   $view.innerHTML = `
-    <div class="count">${n} meal${n === 1 ? '' : 's'}</div>
+    <div class="count">${n} meal${n === 1 ? '' : 's'}${left}</div>
     <div class="list-actions">
       <button class="btn" id="share">${icon.share} Share</button>
       <button class="btn secondary" id="untick">Untick all</button>
@@ -461,7 +477,7 @@ async function shareList() {
     for (const i of todo) { const t = fmtTotal(i); lines.push('- ' + i.name + (t ? ' ' + t : '')); }
     lines.push('');
   }
-  lines.push('Meals: ' + week.all().map(w => BY_ID[w.id].title + ' (' + w.servings + ')').join(', '));
+  lines.push('Meals: ' + week.onList().map(w => BY_ID[w.id].title + ' (' + w.servings + ')').join(', '));
   const text = lines.join('\n');
   if (navigator.share) {
     try { await navigator.share({ text }); } catch (e) { /* cancelled */ }
