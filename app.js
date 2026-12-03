@@ -755,5 +755,19 @@ async function boot() {
 boot();
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+  // Check for a new version on open, whenever the app comes back to the front, and every 30 min.
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+    const check = () => reg.update().catch(() => {});
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
+    setInterval(check, 30 * 60 * 1000);
+  }).catch(() => {}));
+  // When a new version takes over, reload into it. Wait while a cooking timer is running.
+  if (navigator.serviceWorker.controller) {
+    let pending = false;
+    const reloadWhenIdle = () => {
+      if (Object.keys(timers).length) return setTimeout(reloadWhenIdle, 5000);
+      location.reload();
+    };
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (!pending) { pending = true; reloadWhenIdle(); } });
+  }
 }

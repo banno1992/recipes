@@ -194,6 +194,7 @@ Plain HTML/CSS/JS with no framework and no build step beyond `tools/build.py`, w
   - The screen stays awake while it's open, using the Wake Lock API. Re-acquire the lock on `visibilitychange` and show a small indicator.
   - Tap a step to mark it done, and tap a timer to start it.
 - **PWA:** add `manifest.json` and a service worker that caches the app, the data and the images, so the whole app works offline after the first load. Make it installable to the Android home screen. Bump the cache version on every deploy.
+  - The app checks for a new version on open, whenever it comes back to the front, and every 30 minutes. When one installs, the page reloads into it, but not while a cooking timer is running. The install fetches app files past the HTTP cache and reuses already-cached images.
 
 ## Sync
 
