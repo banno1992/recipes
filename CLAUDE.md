@@ -182,7 +182,7 @@ Plain HTML/CSS/JS with no framework and no build step beyond `tools/build.py`, w
   - Tap the lock on a tile to keep it, and Reroll to replace the unlocked ones.
   - Tap a tile to add it to "This week" and set its servings.
   - Weight the random draw towards recipes not picked recently. Keep the pick history (shared between phones, see Sync), since the main goal is surfacing forgotten favourites.
-- **This week:** the chosen meals with their servings, and a "Shopping list" button. Each meal has an "On shopping list" tick. Untick it (food already in, leftovers) to keep the meal in the week but leave its ingredients off the list. The list shows how many meals are left off.
+- **This week:** the chosen meals with their servings, and a "Shopping list" button. Each meal has an "On shopping list" tick. Untick it (food already in, leftovers) to keep the meal in the week but leave its ingredients off the list. The Shopping list starts with a chip per meal that toggles the same setting; left-off meals are struck through.
 - **Shopping list:** combines all chosen meals.
   - Merge items by canonical `name`, converting g↔kg and ml↔l. Keep counts separate from weights.
   - Group by category in supermarket order.

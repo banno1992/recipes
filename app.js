@@ -431,19 +431,29 @@ function listGroups() {
 }
 function renderList() {
   setHeader('Shopping list', 'list');
+  const all = week.all();
+  if (!all.length) {
+    $view.innerHTML = `<div class="empty">Add meals to this week first.<br><a class="btn" href="#/">Pick meals</a></div>`;
+    return;
+  }
   const groups = listGroups();
-  const skipped = week.all().length - week.onList().length;
-  const left = skipped ? ` · ${skipped} left off (<a href="#/week">change</a>)` : '';
+  const n = week.onList().length;
+  // Tap a meal to leave its ingredients off the list (same setting as the tick on This week).
+  const meals = `<div class="count">${n} of ${all.length} meal${all.length === 1 ? '' : 's'} on the list · tap to leave one off</div>
+    <div class="chips meal-chips">${all.map(w => `<button class="chip${w.skip ? '' : ' on'}" data-meal="${w.id}" aria-pressed="${!w.skip}">${esc(BY_ID[w.id].title)}</button>`).join('')}</div>`;
+  const bindMeals = () => $view.querySelectorAll('[data-meal]').forEach(b => b.onclick = () => {
+    const x = week.all().find(w => w.id === b.dataset.meal);
+    week.setSkip(b.dataset.meal, !(x && x.skip) ? true : false);
+    renderList();
+  });
   if (!groups.length) {
-    $view.innerHTML = skipped
-      ? `<div class="empty">Every meal this week is left off the list.<br><a class="btn" href="#/week">This week</a></div>`
-      : `<div class="empty">Add meals to this week first.<br><a class="btn" href="#/">Pick meals</a></div>`;
+    $view.innerHTML = `${meals}<div class="empty">Every meal is left off the list.</div>`;
+    bindMeals();
     return;
   }
   const checks = store.get('checks', {});
-  const n = week.onList().length;
   $view.innerHTML = `
-    <div class="count">${n} meal${n === 1 ? '' : 's'}${left}</div>
+    ${meals}
     <div class="list-actions">
       <button class="btn" id="share">${icon.share} Share</button>
       <button class="btn secondary" id="untick">Untick all</button>
@@ -466,6 +476,7 @@ function renderList() {
   });
   $view.querySelector('#untick').onclick = () => { store.set('checks', {}); sync.replace({ checks: {} }); renderList(); };
   $view.querySelector('#share').onclick = shareList;
+  bindMeals();
 }
 async function shareList() {
   const checks = store.get('checks', {});

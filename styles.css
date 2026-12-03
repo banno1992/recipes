@@ -263,3 +263,7 @@ main { padding: 4px 16px 24px; max-width: 640px; margin: 0 auto; }
 .onlist input { width: 18px; height: 18px; margin: 0; accent-color: var(--ok); }
 .row.skipped .thumb, .row.skipped .name { opacity: .5; }
 .count a { color: inherit; }
+/* Shopping list: meals on the list (on) or left off */
+.meal-chips { flex-wrap: wrap; overflow: visible; padding-top: 0; }
+.meal-chips .chip { height: auto; min-height: 36px; padding: 6px 14px; text-align: left; }
+.meal-chips .chip:not(.on) { text-decoration: line-through; opacity: .6; }
