@@ -188,7 +188,7 @@ Plain HTML/CSS/JS with no framework and no build step beyond `tools/build.py`, w
   - Merge items by canonical `name`, converting g↔kg and ml↔l. Keep counts separate from weights.
   - Group by category in supermarket order.
   - Leave staples out. Put cupboard items in a separate "Check the cupboard" section.
-  - Make each item a tickable checkbox; ticks are shared between phones.
+  - Make each item a tickable checkbox; ticks are shared between phones. Ticked items automatically sink into a collapsible "In basket (N)" section at the bottom so remaining aisle items stay at the top.
   - Add a Share button using the Web Share API with plain text, so it works on WhatsApp.
 - **All recipes:** a searchable full-bleed photo grid (with clear button) and brand/tag filter chips.
 - **Recipe view:** full-bleed hero image with floating frosted Back button and Wake Lock (`Screen on`) pill, dissolving into an adaptive dish-sampled dark backdrop (`sampleDishTint` via local `<canvas>`), hairline stats strip, and 3 frosted quick-action tiles (`Cook mode`, `Add week`/`In week`, `Servings`). Below sits a rounded cooking sheet with an `All | Ingredients | Method` switcher, servings stepper, tap-to-tick prep ingredients, progress bar, active "Up next" step highlight, pill-highlighted inline scaled amounts, and timers that also dock into a persistent floating live timer bar (`#floatTimer`) across scrolls and tabs.

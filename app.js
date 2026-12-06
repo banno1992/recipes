@@ -641,6 +641,7 @@ function listGroups() {
   if (cup.length) groups.push({ title: 'Check the cupboard', items: cup });
   return groups;
 }
+let basketOpen = false;
 function renderList() {
   setTab('list');
   const all = week.all();
@@ -655,7 +656,9 @@ function renderList() {
   const n = week.onList().length;
   const allItems = groups.flatMap(g => g.items);
   const checks = store.get('checks', {});
-  const tickedCount = allItems.filter(it => checks[it.key]).length;
+  const tickedItems = allItems.filter(it => checks[it.key]);
+  const todoGroups = groups.map(g => ({ title: g.title, items: g.items.filter(it => !checks[it.key]) })).filter(g => g.items.length);
+  const tickedCount = tickedItems.length;
   const pct = allItems.length ? Math.round((tickedCount / allItems.length) * 100) : 0;
 
   // Tap a meal to leave its ingredients off the list (same setting as the toggle on This week).
@@ -683,6 +686,16 @@ function renderList() {
     return;
   }
 
+  const rowHtml = (it, done) => {
+    const amt = fmtTotal(it);
+    return `<label class="check${done ? ' done' : ''}">
+      <input type="checkbox" data-key="${esc(it.key)}" ${done ? 'checked' : ''}>
+      <div class="grow"><div><span class="item">${esc(it.name)}</span>${it.optional ? ' <span class="from">(optional)</span>' : ''}</div>
+        <div class="from">${esc(it.from.join(', '))}</div></div>
+      ${amt ? `<span class="amt">${esc(amt)}${it.estimated ? '*' : ''}</span>` : ''}
+    </label>`;
+  };
+
   $view.innerHTML = `<div class="page">
     <div class="masthead">
       <div>
@@ -697,37 +710,41 @@ function renderList() {
       <button class="btn dark" id="share">${icon.share} Share</button>
       <button class="btn secondary" id="untick">Untick all</button>
     </div>
-    ${groups.map(g => `<div class="section-h">${esc(g.title)}</div>
-      <div class="card rows">${g.items.map(it => {
-        const amt = fmtTotal(it);
-        return `<label class="check${checks[it.key] ? ' done' : ''}">
-          <input type="checkbox" data-key="${esc(it.key)}" ${checks[it.key] ? 'checked' : ''}>
-          <div class="grow"><div><span class="item">${esc(it.name)}</span>${it.optional ? ' <span class="from">(optional)</span>' : ''}</div>
-            <div class="from">${esc(it.from.join(', '))}</div></div>
-          ${amt ? `<span class="amt">${esc(amt)}${it.estimated ? '*' : ''}</span>` : ''}
-        </label>`;
-      }).join('')}</div>`).join('')}
+    ${todoGroups.length
+      ? todoGroups.map(g => `<div class="section-h">${esc(g.title)}</div><div class="card rows">${g.items.map(it => rowHtml(it, false)).join('')}</div>`).join('')
+      : '<div class="all-done">✓ Everything’s in the basket</div>'}
+    ${tickedItems.length ? `<details class="basket-done" id="basketDone"${basketOpen ? ' open' : ''}>
+      <summary>In basket (${tickedItems.length})</summary>
+      <div class="card rows">${tickedItems.map(it => rowHtml(it, true)).join('')}</div>
+    </details>` : ''}
     <p class="footnote">* approximate amount</p>
   </div>`;
 
-  const updateProgress = () => {
-    const c = store.get('checks', {});
-    const done = allItems.filter(it => c[it.key]).length;
-    const p = allItems.length ? Math.round((done / allItems.length) * 100) : 0;
-    const pb = $view.querySelector('#shopProg');
-    const pf = $view.querySelector('#shopFill');
-    if (pb) pb.textContent = done + ' of ' + allItems.length;
-    if (pf) pf.style.width = p + '%';
-  };
+  const bd = $view.querySelector('#basketDone');
+  if (bd) bd.ontoggle = () => { basketOpen = bd.open; };
+
+  let sinkTimer = null;
   $view.querySelectorAll('input[data-key]').forEach(cb => cb.onchange = () => {
     const c = store.get('checks', {});
     if (cb.checked) c[cb.dataset.key] = true; else delete c[cb.dataset.key];
     store.set('checks', c);
     sync.merge({ checks: { [cb.dataset.key]: cb.checked ? true : sync.DEL } });
     cb.closest('.check').classList.toggle('done', cb.checked);
-    updateProgress();
+    const done = allItems.filter(it => c[it.key]).length;
+    const pb = $view.querySelector('#shopProg');
+    const pf = $view.querySelector('#shopFill');
+    if (pb) pb.textContent = done + ' of ' + allItems.length;
+    if (pf) pf.style.width = (allItems.length ? Math.round((done / allItems.length) * 100) : 0) + '%';
+    // Brief visual confirmation before sinking the item into In basket (or restoring it to its aisle).
+    clearTimeout(sinkTimer);
+    sinkTimer = setTimeout(() => {
+      if ((location.hash.replace(/^#/, '') || '/') !== '/list') return;
+      const y = scrollY;
+      renderList();
+      scrollTo(0, y);
+    }, 220);
   });
-  $view.querySelector('#untick').onclick = () => { store.set('checks', {}); sync.replace({ checks: {} }); renderList(); };
+  $view.querySelector('#untick').onclick = () => { basketOpen = false; store.set('checks', {}); sync.replace({ checks: {} }); renderList(); };
   $view.querySelector('#share').onclick = shareList;
   hydrateImages($view);
   bindMeals();
