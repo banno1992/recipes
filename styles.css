@@ -22,30 +22,7 @@
   --wash: radial-gradient(110% 420px at 50% 0%, rgba(44, 85, 69, 0.11) 0%, rgba(247, 244, 238, 0) 100%);
   --font-editorial: Georgia, "Iowan Old Style", "Palatino Linotype", "Book Antiqua", serif;
   --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  color-scheme: light dark;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #131312;
-    --surface: #1e1d1b;
-    --surface-2: #2a2825;
-    --text: #f3f0ea;
-    --muted: #9e988f;
-    --line: rgba(255, 255, 255, 0.08);
-    --line-strong: rgba(255, 255, 255, 0.16);
-    --accent: #6db395;
-    --accent-text: #0f1713;
-    --accent-soft: rgba(109, 179, 149, 0.16);
-    --ok: #65c290;
-    --ok-soft: rgba(101, 194, 144, 0.15);
-    --shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
-    --shadow-lg: 0 14px 36px rgba(0, 0, 0, 0.55);
-    --dock-bg: rgba(30, 29, 27, 0.84);
-    --dock-border: rgba(255, 255, 255, 0.11);
-    --dock-active: rgba(109, 179, 149, 0.18);
-    --wash: radial-gradient(110% 420px at 50% 0%, rgba(109, 179, 149, 0.14) 0%, rgba(19, 19, 18, 0) 100%);
-  }
+  color-scheme: light;
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -604,7 +581,6 @@ body.in-recipe .toast { bottom: calc(24px + env(safe-area-inset-bottom)); }
 }
 .unlock input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .unlock .err { color: #b91c1c; font-weight: 650; font-size: 13.5px; }
-@media (prefers-color-scheme: dark) { .unlock .err { color: #f87171; } }
 
 /* Sync bar */
 .syncbar {

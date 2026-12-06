@@ -13,15 +13,15 @@ Summary of the PWA UI upgrade shipped to `main` so future sessions know what cha
    - Removed the old sticky `.topbar` (`#back`, `#title`, `#awake`). Main screens now render per-screen editorial `.masthead` headers, and `#awake` lives inside the Recipe View's floating glass overlay bar (`.r-floatbar`).
    - Added `#floatTimer` (`.float-timer`) for the persistent floating live timer bar.
    - Wrapped `<nav class="tabs">` in `.dock-wrap` for the floating frosted-glass capsule bottom dock (labels shortened to `Pick`, `Week`, `Shop`, `All`).
-   - Updated `<meta name="theme-color">` to `#f7f4ee` (light) and `#131312` (dark).
+   - Updated `<meta name="theme-color">` to `#f7f4ee` (locked to Light Mode).
 
 2. **`manifest.json`**
    - Updated `background_color` and `theme_color` from `#fbf8f4` to `#f7f4ee` to match the Botanical Olive light canvas.
 
 3. **`styles.css`**
-   - Switched palette from orange/cream to **Botanical Olive**:
-     - Light: `--bg: #f7f4ee`, `--surface: #ffffff`, `--surface-2: #ede8df`, `--accent: #2c5545`, `--accent-soft: #e4efe9`, `--ok: #2c6e49`.
-     - Dark: `--bg: #131312`, `--surface: #1e1d1b`, `--surface-2: #2a2825`, `--accent: #6db395`, `--ok: #65c290`.
+   - Switched palette from orange/cream to **Botanical Olive (Light Mode locked, `color-scheme: light`)**:
+     - `--bg: #f7f4ee`, `--surface: #ffffff`, `--surface-2: #ede8df`, `--accent: #2c5545`, `--accent-soft: #e4efe9`, `--ok: #2c6e49`.
+     - Removed `@media (prefers-color-scheme: dark)` so the app stays bright warm-linen even on phones set to system dark mode.
    - Added `--font-editorial` (`Georgia, "Iowan Old Style", ...`) for mastheads, card titles, recipe titles, and section headings; sans-serif + `tabular-nums` for UI/quantities/timers.
    - Full-bleed `4:5` photographic `.tile` cards with bottom gradient scrim, frosted glass badges, and `.tile.wide` (`grid-column: 1 / -1; aspect-ratio: 16 / 10`) for odd-count spotlight picks.
    - Recipe cooking view styles (`.recipe-shell`, `.r-hero`, `.r-banner`, `.r-stats`, `.r-tiles`, `.r-sheet`, `.r-seg`, prep-checkable `.ings`, active `.step.active` highlight, tinted pill inline amounts `.step .tx b`, `.float-timer`).
@@ -46,7 +46,7 @@ Summary of the PWA UI upgrade shipped to `main` so future sessions know what cha
    - **Routing:** Replaced `setHeader()` with `setTab(tab, inRecipe)`, which toggles `body.in-recipe` (hiding the floating dock and adjusting toast/timer bottom offsets).
 
 5. **`sw.js`**
-   - Bumped `VERSION` to `'v20261206-182000'` so phones immediately fetch the updated shell while reusing cached `vault/i/*.bin` images.
+   - Bumped `VERSION` to `'v20261206-185600'` so phones immediately fetch the updated Light Mode shell while reusing cached `vault/i/*.bin` images.
 
 ## Things to keep in mind for future edits
 - `tools/build.py` will naturally overwrite `VERSION` and `IMAGES` in `sw.js` on the next PC build — no special handling needed.
