@@ -25,8 +25,11 @@ def pack(name, ids):
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for i in ids:
-            for rel in ("recipes/%s.json" % i, "images/%s.jpg" % i, "transcripts/%s.md" % i):
+            for rel in ("recipes/%s.json" % i, "images/%s.jpg" % i):
                 z.write(os.path.join(ROOT, rel), rel)
+            tr = "transcripts/%s.md" % i
+            if os.path.exists(os.path.join(ROOT, tr)):
+                z.write(os.path.join(ROOT, tr), tr)
         rv = os.path.join(ROOT, "incoming", name + "-review.md")
         if os.path.exists(rv):
             z.write(rv, "review.md")
@@ -53,6 +56,7 @@ def unpack(path, key):
             have_urls.add(u.split("?")[0])
     added, skipped = [], []
     with zipfile.ZipFile(io.BytesIO(data)) as z:
+        names = set(z.namelist())
         for n in z.namelist():
             if not n.startswith("recipes/"):
                 continue
@@ -61,7 +65,11 @@ def unpack(path, key):
             if os.path.exists(os.path.join(ROOT, n)) or norm(r["title"]) in have_titles or (url and url in have_urls):
                 skipped.append(rid)
                 continue
-            for rel in (n, "images/%s.jpg" % rid, "transcripts/%s.md" % rid):
+            rels = [n, "images/%s.jpg" % rid]
+            tr = "transcripts/%s.md" % rid
+            if tr in names:
+                rels.append(tr)
+            for rel in rels:
                 os.makedirs(os.path.dirname(os.path.join(ROOT, rel)), exist_ok=True)
                 open(os.path.join(ROOT, rel), "wb").write(z.read(rel))
             added.append(rid)

@@ -46,9 +46,20 @@ Summary of the PWA UI upgrade shipped to `main` so future sessions know what cha
    - **Routing:** Replaced `setHeader()` with `setTab(tab, inRecipe)`, which toggles `body.in-recipe` (hiding the floating dock and adjusting toast/timer bottom offsets).
 
 5. **`sw.js`**
-   - Bumped `VERSION` to `'v20261206-185600'` so phones immediately fetch the updated Light Mode shell while reusing cached `vault/i/*.bin` images.
+   - Bumped `VERSION` to `'v20261206-190400'` so phones fetch the updated shell and new Botanical Olive icons immediately.
+   - Changed `install` image precaching from an unbounded `Promise.all` to **batches of 8** with per-image error handling so a single flaky mobile fetch can never abort an app shell update (any missed image falls back to runtime cache-first).
+
+6. **Performance, reliability & bug fixes (Quick Wins — 2026-12-06)**
+   - **Lazy on-demand image decryption (`app.js`):** `loadVault()` now keeps `VAULT_KEY` (`CryptoKey`) in memory and stores each recipe's encrypted path on `r._encImage` instead of decrypting all ~151 images at boot. Visible cards decrypt immediately (`data-eager="1"`) via `resolveImage()` / `hydrateImages()`, and `All` tiles decrypt via `IntersectionObserver` (`rootMargin: '280px 0px'`).
+   - **Botanical Olive app icons (`tools/make_icons.py`, `icons/*.png`):** Updated icon colors to `#2c5545` / `#f7f4ee` and regenerated `icon-192.png`, `icon-512.png`, and `icon-maskable-512.png`.
+   - **Orphaned `locks` & picker min bound (`app.js`):** `week.clear()` now also clears `locks` locally and in Firestore (`locks: {}`). Picker `−` stepper disables at `Math.max(1, locks.length)` so the displayed count never disagrees with locked meals.
+   - **Week timestamp safety (`app.js`):** `sync.apply()` preserves `t` on local `week` entries and `week.set()` always writes `{ servings, t }` so concurrent edits never drop ordering timestamps.
+   - **Shopping list merge fixes (`app.js`):** `buildList()` now prefers non-cupboard when the same canonical ingredient appears as both cupboard and non-cupboard (`it.cupboard = it.cupboard && !!ing.cupboard`), and aggregates `q.metric` equivalents (e.g. `2 tins (800g)`) in both UI and WhatsApp `shareList()`.
+   - **Recipe notes state (`app.js`):** `<details class="notes">` stays open across step/prep redraws.
+   - **Tooling polish (`tools/build.py`, `tools/bundle.py`):** `build.py` strips/lowercases ingredient names before alias lookup; `bundle.py` treats `transcripts/<id>.md` as optional so `home` recipes without card transcripts pack/unpack cleanly.
 
 ## Things to keep in mind for future edits
 - `tools/build.py` will naturally overwrite `VERSION` and `IMAGES` in `sw.js` on the next PC build — no special handling needed.
 - New per-phone `localStorage` key: `rx.prep.<recipeId>` (array of ingredient IDs). Not synced to Firestore.
+- Because images are now lazy-decrypted, new UI views rendering recipe photos should use `imgAttrs(r, eager)` and call `hydrateImages(container)` (instead of reading `r.image` directly before decryption).
 - Because `.topbar` was removed, `#awake` only exists in the DOM while `#/r/<id>` is mounted; `wake.show()` null-checks `document.getElementById('awake')` and is called after every recipe redraw.

@@ -90,7 +90,8 @@ def main():
     for path in sorted(glob.glob(os.path.join(ROOT, "recipes", "*.json"))):
         r = json.load(open(path, encoding="utf-8"))
         for ing in r["ingredients"]:
-            ing["name"] = aliases.get(ing["name"], ing["name"])
+            key = (ing.get("name") or "").strip().lower()
+            ing["name"] = aliases.get(key, key)
         recipes.append(r)
     recipes.sort(key=lambda r: r["title"].lower())
 

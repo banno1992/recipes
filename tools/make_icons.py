@@ -1,6 +1,6 @@
-﻿"""Generate app icons (plate + fork/knife) into icons/."""
+"""Generate app icons (plate + fork/knife) into icons/."""
 from PIL import Image, ImageDraw
-ACC=(194,65,12); BG=(251,248,244)
+ACC=(44,85,69); BG=(247,244,238)
 def rr(d, box, radius, fill):
     x0,y0,x1,y1=box; r=min(radius,(x1-x0)/2,(y1-y0)/2)
     d.rectangle([x0+r,y0,x1-r,y1], fill=fill); d.rectangle([x0,y0+r,x1,y1-r], fill=fill)
@@ -13,7 +13,7 @@ def make(size, maskable, rounded):
     k = 0.72 if maskable else 1.0
     c=S/2; r=S*0.27*k
     d.ellipse([c-r,c-r,c+r,c+r], fill=BG)
-    r2=r*0.72; d.ellipse([c-r2,c-r2,c+r2,c+r2], outline=(235,222,208), width=int(S*0.012))
+    r2=r*0.72; d.ellipse([c-r2,c-r2,c+r2,c+r2], outline=(224,218,208), width=int(S*0.012))
     w=S*0.03*k; L=S*0.30*k
     fx=c-r-S*0.085*k; kx=c+r+S*0.085*k
     rr(d, [fx-w/2,c-L,fx+w/2,c+L], w/2, BG)

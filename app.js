@@ -36,7 +36,7 @@ const sync = window.rxSync = {
   },
   apply(d) {
     const next = {
-      week: Object.entries(d.week || {}).sort((a, b) => (a[1].t || 0) - (b[1].t || 0)).map(([id, v]) => (v.skip ? { id, servings: v.servings, skip: true } : { id, servings: v.servings })),
+      week: Object.entries(d.week || {}).sort((a, b) => (a[1].t || 0) - (b[1].t || 0)).map(([id, v]) => ({ id, servings: v.servings, ...(v.t ? { t: v.t } : {}), ...(v.skip ? { skip: true } : {}) })),
       picks: d.picks || [], locks: Object.keys(d.locks || {}), checks: d.checks || {}, history: d.history || {},
       pickSize: d.pickSize || store.get('pickSize', DEFAULT_PICK_SIZE),
     };
@@ -99,6 +99,58 @@ function toast(msg) {
   clearTimeout(toast._t); toast._t = setTimeout(() => { t.hidden = true; }, 2200);
 }
 
+/* ---------- lazy image decryption ---------- */
+const BLANK_IMG = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+let VAULT_KEY = null;
+const IMG_URLS = {};
+const IMG_PENDING = {};
+function imgAttrs(r, eager) {
+  if (IMG_URLS[r.id]) return `src="${esc(IMG_URLS[r.id])}"`;
+  return `src="${BLANK_IMG}" data-img-id="${esc(r.id)}"${eager ? ' data-eager="1"' : ''}`;
+}
+async function resolveImage(r) {
+  if (!r) return 'icons/icon-192.png';
+  if (IMG_URLS[r.id]) return IMG_URLS[r.id];
+  if (IMG_PENDING[r.id]) return IMG_PENDING[r.id];
+  IMG_PENDING[r.id] = (async () => {
+    try {
+      if (!VAULT_KEY || !r._encImage) throw new Error('nokey');
+      const url = URL.createObjectURL(new Blob([await openBin(VAULT_KEY, await fetchBin(r._encImage))], { type: 'image/jpeg' }));
+      IMG_URLS[r.id] = url;
+      r.image = url;
+      return url;
+    } catch (e) {
+      return 'icons/icon-192.png';
+    } finally {
+      delete IMG_PENDING[r.id];
+    }
+  })();
+  return IMG_PENDING[r.id];
+}
+const imgObserver = ('IntersectionObserver' in window) ? new IntersectionObserver(entries => {
+  for (const en of entries) {
+    if (!en.isIntersecting) continue;
+    const img = en.target;
+    imgObserver.unobserve(img);
+    const id = img.dataset.imgId;
+    if (!id || !BY_ID[id]) continue;
+    resolveImage(BY_ID[id]).then(url => { if (document.body.contains(img)) { img.src = url; delete img.dataset.imgId; } });
+  }
+}, { rootMargin: '280px 0px' }) : null;
+function hydrateImages(root) {
+  root.querySelectorAll('img[data-img-id]').forEach(img => {
+    const id = img.dataset.imgId;
+    const r = BY_ID[id];
+    if (!r) return;
+    if (IMG_URLS[id]) { img.src = IMG_URLS[id]; delete img.dataset.imgId; return; }
+    if (img.dataset.eager || !imgObserver) {
+      resolveImage(r).then(url => { if (document.body.contains(img)) { img.src = url; delete img.dataset.imgId; } });
+    } else {
+      imgObserver.observe(img);
+    }
+  });
+}
+
 /* ---------- adaptive dish tint (sampled locally via canvas) ---------- */
 const TINT_CACHE = {};
 const FALLBACK_TINT = [44, 72, 58];
@@ -114,6 +166,7 @@ function applyTint(shell, rgb) {
 function sampleDishTint(id, imgEl, shell) {
   if (TINT_CACHE[id]) { applyTint(shell, TINT_CACHE[id]); return; }
   const run = () => {
+    if (!imgEl.src || imgEl.src === BLANK_IMG) return;
     try {
       const c = document.createElement('canvas');
       c.width = 24; c.height = 24;
@@ -144,7 +197,7 @@ function sampleDishTint(id, imgEl, shell) {
       applyTint(shell, FALLBACK_TINT);
     }
   };
-  if (imgEl.complete && imgEl.naturalWidth) run();
+  if (imgEl.src && imgEl.src !== BLANK_IMG && imgEl.complete && imgEl.naturalWidth) run();
   else imgEl.addEventListener('load', run, { once: true });
 }
 
@@ -239,11 +292,12 @@ const week = {
   set(id, servings) {
     const w = store.get('week', []);
     const ex = w.find(x => x.id === id);
-    if (ex) ex.servings = servings; else w.push({ id, servings });
-    store.set('week', w);
     const now = Date.now();
+    const t = (ex && ex.t) || now;
+    if (ex) { ex.servings = servings; ex.t = t; } else w.push({ id, servings, t });
+    store.set('week', w);
     const h = store.get('history', {}); h[id] = now; store.set('history', h);
-    sync.merge({ week: { [id]: ex ? { servings } : { servings, t: now } }, history: { [id]: now } });
+    sync.merge({ week: { [id]: { servings, t } }, history: { [id]: now } });
     updateBadge();
   },
   // Keep a meal in the week but leave its ingredients off the shopping list.
@@ -257,7 +311,11 @@ const week = {
   },
   onList() { return this.all().filter(w => !w.skip); },
   remove(id) { store.set('week', store.get('week', []).filter(x => x.id !== id)); sync.merge({ week: { [id]: sync.DEL } }); updateBadge(); },
-  clear() { store.set('week', []); store.set('checks', {}); store.set('picks', []); sync.replace({ week: {}, checks: {}, picks: [] }); updateBadge(); },
+  clear() {
+    store.set('week', []); store.set('checks', {}); store.set('picks', []); store.set('locks', []);
+    sync.replace({ week: {}, checks: {}, picks: [], locks: {} });
+    updateBadge();
+  },
 };
 function defaultServings(r) { return store.get('servings', 2) || r.servings.base; }
 function updateBadge() {
@@ -322,7 +380,7 @@ function tile(r, opts = {}) {
     ? `<span class="tile-badge inweek">✓ ${inWeek.servings}p</span>`
     : (r.time_minutes ? `<span class="tile-badge glass-pill">${r.time_minutes}m</span>` : '<span></span>');
   return `<div class="tile${opts.locked ? ' locked' : ''}${opts.wide ? ' wide' : ''}" data-open="${r.id}" role="button" tabindex="0">
-    <div class="ph"><img src="${esc(r.image)}" alt="" loading="lazy"></div>
+    <div class="ph"><img ${imgAttrs(r, opts.eager)} alt=""></div>
     <div class="scrim"></div>
     <div class="tile-top">
       ${topLeft}
@@ -341,6 +399,8 @@ function renderPick() {
   if (!RECIPES.length) { $view.innerHTML = '<div class="page"><p class="empty">No recipes yet.</p></div>'; return; }
   const { picks, locks, size } = currentPicks();
   const cap = maxPickSize();
+  const minSize = Math.max(1, locks.length);
+  const shownCount = Math.max(size, minSize);
   const odd = picks.length > 1 && picks.length % 2 === 1;
   const single = picks.length === 1;
   $view.innerHTML = `<div class="page">
@@ -352,24 +412,24 @@ function renderPick() {
       <div class="pick-ctrl">
         <span class="lbl">Meals</span>
         <div class="stepper compact elevated" role="group" aria-label="Number of meals to pick">
-          <button id="pickMinus" ${size <= 1 ? 'disabled' : ''} aria-label="Fewer meals">−</button>
-          <output>${size}</output>
-          <button id="pickPlus" ${size >= cap ? 'disabled' : ''} aria-label="More meals">+</button>
+          <button id="pickMinus" ${shownCount <= minSize ? 'disabled' : ''} aria-label="Fewer meals">−</button>
+          <output>${shownCount}</output>
+          <button id="pickPlus" ${shownCount >= cap ? 'disabled' : ''} aria-label="More meals">+</button>
         </div>
       </div>
     </div>
     ${syncBar()}
-    <div class="grid${single ? ' one' : ''}">${picks.map((id, i) => tile(BY_ID[id], { lockable: true, locked: locks.includes(id), wide: odd && i === 0 })).join('')}</div>
+    <div class="grid${single ? ' one' : ''}">${picks.map((id, i) => tile(BY_ID[id], { lockable: true, locked: locks.includes(id), wide: odd && i === 0, eager: true })).join('')}</div>
     <div class="reroll-bar"><button class="btn" id="reroll">${icon.dice} Reroll${locks.length ? ' unlocked' : ''}</button></div>
   </div>`;
   const setSize = n => {
-    const next = Math.min(cap, Math.max(1, n));
+    const next = Math.min(cap, Math.max(minSize, n));
     store.set('pickSize', next);
     sync.replace({ pickSize: next });
     renderPick();
   };
-  $view.querySelector('#pickMinus').onclick = () => setSize(size - 1);
-  $view.querySelector('#pickPlus').onclick = () => setSize(size + 1);
+  $view.querySelector('#pickMinus').onclick = () => setSize(shownCount - 1);
+  $view.querySelector('#pickPlus').onclick = () => setSize(shownCount + 1);
   $view.querySelector('#reroll').onclick = reroll;
   $view.querySelectorAll('[data-lock]').forEach(b => b.onclick = e => {
     e.stopPropagation();
@@ -381,6 +441,7 @@ function renderPick() {
     sync.merge({ locks: { [id]: on ? true : sync.DEL } });
     renderPick();
   });
+  hydrateImages($view);
   bindSyncBar();
   bindTiles(renderPick);
 }
@@ -401,7 +462,7 @@ function openSheet(id, onChange) {
   const sheet = document.getElementById('sheet'), bd = document.getElementById('sheetBackdrop');
   const draw = () => {
     sheet.innerHTML = `<div class="grab"></div>
-      <div class="s-top"><img src="${esc(r.image)}" alt="">
+      <div class="s-top"><img ${imgAttrs(r, true)} alt="">
         <div><h3>${esc(r.title)}</h3><div class="sub">${esc(r.source.brand || '')}${r.time_minutes ? ' · ' + r.time_minutes + ' min' : ''}</div></div></div>
       <div class="serve-bar"><span class="lbl">Servings</span>${stepper(s)}</div>
       <div class="acts">
@@ -409,6 +470,7 @@ function openSheet(id, onChange) {
         ${existing ? '<button class="btn secondary block" id="sRemove">Remove from this week</button>' : ''}
         <a class="btn secondary block" href="#/r/${r.id}" id="sView">Open full recipe</a>
       </div>`;
+    hydrateImages(sheet);
     bindStepper(sheet, v => { s = v; draw(); });
     sheet.querySelector('#sAdd').onclick = () => { week.set(id, s); store.set('servings', s); close(); toast(existing ? 'Updated' : 'Added to this week'); onChange && onChange(); };
     const rm = sheet.querySelector('#sRemove');
@@ -476,7 +538,7 @@ function renderWeek() {
     <div class="week-list">${w.map(x => {
       const r = BY_ID[x.id];
       return `<div class="week-card${x.skip ? ' skipped' : ''}" data-id="${r.id}">
-        <a href="#/r/${r.id}"><img class="thumb" src="${esc(r.image)}" alt=""></a>
+        <a href="#/r/${r.id}"><img class="thumb" ${imgAttrs(r, true)} alt=""></a>
         <div class="grow">
           <a href="#/r/${r.id}"><div class="name">${esc(r.title)}</div></a>
           <div class="week-controls">
@@ -493,6 +555,7 @@ function renderWeek() {
     </div>
     ${who}
   </div>`;
+  hydrateImages($view);
   bindSyncBar();
   bindStepper($view, (v, b) => { week.set(b.closest('.week-card').dataset.id, v); renderWeek(); });
   $view.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { week.remove(b.dataset.rm); renderWeek(); });
@@ -524,8 +587,28 @@ function buildList() {
       const q = qtyFor(ing, w.servings);
       const [kind, mult] = q ? unitKind(q.unit) : ['none', 1];
       const key = ing.name + '|' + kind;
-      const it = items[key] || (items[key] = { key, name: ing.name, kind, total: 0, cat: ing.category, cupboard: !!ing.cupboard, optional: true, from: [], estimated: false });
-      if (q) it.total += q.amount * mult;
+      let it = items[key];
+      if (!it) {
+        it = items[key] = {
+          key, name: ing.name, kind, total: 0, cat: ing.category,
+          cupboard: !!ing.cupboard, optional: true, from: [], estimated: false,
+          metricKind: null, metricTotal: 0, metricOk: true,
+        };
+      } else {
+        // If any recipe needs to buy this item fresh/non-cupboard, show it in the main aisle.
+        it.cupboard = it.cupboard && !!ing.cupboard;
+      }
+      if (q) {
+        it.total += q.amount * mult;
+        if (q.metric && it.metricOk) {
+          const [mk, mm] = unitKind(q.metric.unit);
+          if (!it.metricKind) it.metricKind = mk;
+          if (it.metricKind === mk) it.metricTotal += q.metric.amount * mm;
+          else it.metricOk = false;
+        } else {
+          it.metricOk = false;
+        }
+      }
       it.optional = it.optional && !!ing.optional;
       it.estimated = it.estimated || !!ing.estimated;
       if (!it.from.includes(r.title)) it.from.push(r.title);
@@ -535,11 +618,17 @@ function buildList() {
 }
 function fmtTotal(it) {
   if (it.kind === 'none') return '';
-  if (it.kind === 'mass') return fmtMeasure(Math.round(it.total), 'g');
-  if (it.kind === 'vol') return fmtMeasure(Math.round(it.total), 'ml');
-  if (it.kind === 'spoon') return it.total >= 3 ? fmtMeasure(it.total / 3, 'tbsp') : fmtMeasure(it.total, 'tsp');
-  const u = it.kind.slice(6);
-  return fmtMeasure(it.total, u);
+  let main;
+  if (it.kind === 'mass') main = fmtMeasure(Math.round(it.total), 'g');
+  else if (it.kind === 'vol') main = fmtMeasure(Math.round(it.total), 'ml');
+  else if (it.kind === 'spoon') main = it.total >= 3 ? fmtMeasure(it.total / 3, 'tbsp') : fmtMeasure(it.total, 'tsp');
+  else main = fmtMeasure(it.total, it.kind.slice(6));
+  if (it.metricOk && it.metricKind && it.metricTotal > 0) {
+    const m = it.metricKind === 'mass' ? fmtMeasure(Math.round(it.metricTotal), 'g')
+      : it.metricKind === 'vol' ? fmtMeasure(Math.round(it.metricTotal), 'ml') : '';
+    if (m) main += ' (' + m + ')';
+  }
+  return main;
 }
 function listGroups() {
   const items = buildList();
@@ -574,7 +663,7 @@ function renderList() {
     <div class="meal-chips">${all.map(w => {
       const r = BY_ID[w.id];
       return `<button class="meal-chip${w.skip ? '' : ' on'}" data-meal="${w.id}" aria-pressed="${!w.skip}">
-        <img src="${esc(r.image)}" alt=""><span>${esc(r.title)}</span>
+        <img ${imgAttrs(r, true)} alt=""><span>${esc(r.title)}</span>
       </button>`;
     }).join('')}</div>`;
 
@@ -589,6 +678,7 @@ function renderList() {
       <div class="masthead"><div><div class="eyebrow">Supermarket run</div><h1>Shopping list</h1></div></div>
       ${meals}<div class="empty">Every meal is left off the list.</div>
     </div>`;
+    hydrateImages($view);
     bindMeals();
     return;
   }
@@ -639,6 +729,7 @@ function renderList() {
   });
   $view.querySelector('#untick').onclick = () => { store.set('checks', {}); sync.replace({ checks: {} }); renderList(); };
   $view.querySelector('#share').onclick = shareList;
+  hydrateImages($view);
   bindMeals();
 }
 async function shareList() {
@@ -692,8 +783,10 @@ function renderAll() {
       return q.split(/\s+/).every(w => hay.includes(w));
     });
     $view.querySelector('#count').textContent = list.length + ' recipe' + (list.length === 1 ? '' : 's');
-    $view.querySelector('#allGrid').innerHTML = list.map(r => tile(r).replace('data-open=', 'data-go=')).join('');
-    $view.querySelectorAll('[data-go]').forEach(t => {
+    const grid = $view.querySelector('#allGrid');
+    grid.innerHTML = list.map(r => tile(r).replace('data-open=', 'data-go=')).join('');
+    hydrateImages(grid);
+    grid.querySelectorAll('[data-go]').forEach(t => {
       const go = () => { location.hash = '#/r/' + t.dataset.go; };
       t.onclick = go;
       t.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } };
@@ -719,10 +812,13 @@ function renderRecipe(id) {
   recipeSection = 'all';
   const inWeekInit = week.get(id);
   let s = store.get('rs.' + id, inWeekInit ? inWeekInit.servings : defaultServings(r));
+  let notesOpen = false;
   const doneKey = 'done.' + id;
   const prepKey = 'prep.' + id;
 
   const draw = () => {
+    const prevNotes = $view.querySelector('details.notes');
+    if (prevNotes) notesOpen = prevNotes.open;
     const inWeek = week.get(id);
     const done = store.get(doneKey, []);
     const prep = store.get(prepKey, []);
@@ -737,7 +833,7 @@ function renderRecipe(id) {
 
     $view.innerHTML = `<div class="recipe-shell" id="recipeShell">
       <div class="r-hero">
-        <img src="${esc(r.image)}" alt="" id="rHeroImg">
+        <img ${imgAttrs(r, true)} alt="" id="rHeroImg">
         <div class="r-hero-top-scrim"></div>
         <div class="r-hero-melt"></div>
         <div class="r-floatbar">
@@ -819,7 +915,7 @@ function renderRecipe(id) {
           </div>
         ` : ''}
 
-        ${(r.notes && r.notes.length) || (r.source && r.source.url) ? `<details class="notes"><summary>Notes</summary><ul>
+        ${(r.notes && r.notes.length) || (r.source && r.source.url) ? `<details class="notes"${notesOpen ? ' open' : ''}><summary>Notes</summary><ul>
           ${(r.notes || []).map(n => `<li>${esc(n.text.replace(/^CHECK:\s*/, ''))}</li>`).join('')}
           ${r.source && r.source.url ? `<li><a href="${esc(r.source.url)}" target="_blank" rel="noopener">Open original recipe ↗</a></li>` : ''}
         </ul></details>` : ''}
@@ -828,8 +924,16 @@ function renderRecipe(id) {
 
     const shell = $view.querySelector('#recipeShell');
     const heroImg = $view.querySelector('#rHeroImg');
-    sampleDishTint(id, heroImg, shell);
+    if (TINT_CACHE[id]) applyTint(shell, TINT_CACHE[id]);
+    resolveImage(r).then(url => {
+      if (!document.body.contains(heroImg)) return;
+      if (heroImg.src !== url) heroImg.src = url;
+      delete heroImg.dataset.imgId;
+      sampleDishTint(id, heroImg, shell);
+    });
     wake.show();
+    const det = $view.querySelector('details.notes');
+    if (det) det.ontoggle = () => { notesOpen = det.open; };
 
     $view.querySelector('#rBack').onclick = () => { if (history.length > 1) history.back(); else location.hash = '#/'; };
     $view.querySelector('#rCook').onclick = () => {
@@ -1038,11 +1142,12 @@ async function loadVault() {
   let data;
   try { data = JSON.parse(new TextDecoder().decode(await openBin(key, await fetchBin('vault/recipes.bin')))); }
   catch (e) { if (e.name === 'OperationError') throw new Error('badkey'); throw e; }
-  // Decrypt images into in-memory URLs.
-  await Promise.all(data.recipes.map(async r => {
-    try { r.image = URL.createObjectURL(new Blob([await openBin(key, await fetchBin(r.image))], { type: 'image/jpeg' })); }
-    catch (e) { r.image = 'icons/icon-192.png'; }
-  }));
+  // Keep key in memory and decrypt images lazily on demand (see resolveImage / hydrateImages).
+  VAULT_KEY = key;
+  for (const r of data.recipes) {
+    r._encImage = r.image;
+    r.image = IMG_URLS[r.id] || BLANK_IMG;
+  }
   return data;
 }
 function showUnlock(wrong) {
