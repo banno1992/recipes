@@ -6,8 +6,11 @@ const store = {
   set(k, v) { try { localStorage.setItem('rx.' + k, JSON.stringify(v)); } catch (e) { /* ignore */ } },
 };
 
+const DEFAULT_PICK_SIZE = 6;
+const MAX_PICK_SIZE = 20;
+
 /* ---------- sync (see sync.js) ---------- */
-// Shared: week, picks, locks, checks, history, pickSize. Per phone: key, servings, rs.*, done.*.
+// Shared: week, picks, locks, checks, history, pickSize. Per phone: key, servings, rs.*, done.*, prep.*.
 // Firestore shape: week {id: {servings, t, skip?}} (skip: left off the shopping list), locks {id: true}, checks {key: true}, history {id: ms}, picks [ids], pickSize.
 const sync = window.rxSync = {
   DEL: '__rx_delete__',
@@ -20,7 +23,7 @@ const sync = window.rxSync = {
     const week = {};
     store.get('week', []).forEach((w, k) => { week[w.id] = { servings: w.servings, t: Date.now() + k, ...(w.skip ? { skip: true } : {}) }; });
     return {
-      week, picks: store.get('picks', []), pickSize: store.get('pickSize', 5),
+      week, picks: store.get('picks', []), pickSize: store.get('pickSize', DEFAULT_PICK_SIZE),
       locks: Object.fromEntries(store.get('locks', []).map(id => [id, true])),
       checks: store.get('checks', {}), history: store.get('history', {}),
     };
@@ -35,7 +38,7 @@ const sync = window.rxSync = {
     const next = {
       week: Object.entries(d.week || {}).sort((a, b) => (a[1].t || 0) - (b[1].t || 0)).map(([id, v]) => (v.skip ? { id, servings: v.servings, skip: true } : { id, servings: v.servings })),
       picks: d.picks || [], locks: Object.keys(d.locks || {}), checks: d.checks || {}, history: d.history || {},
-      pickSize: d.pickSize || store.get('pickSize', 5),
+      pickSize: d.pickSize || store.get('pickSize', DEFAULT_PICK_SIZE),
     };
     let changed = false;
     for (const [k, v] of Object.entries(next)) {
@@ -69,25 +72,80 @@ function bindSyncBar() {
 let RECIPES = [];
 let BY_ID = {};
 const $view = document.getElementById('view');
-const $title = document.getElementById('title');
-const $back = document.getElementById('back');
+const $floatTimer = document.getElementById('floatTimer');
 
 /* ---------- helpers ---------- */
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const icon = {
+  back: '<svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>',
   lock: '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
   unlock: '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.6-1.7"/></svg>',
   dice: '<svg viewBox="0 0 24 24"><path d="M4 4v6h6"/><path d="M20 20v-6h-6"/><path d="M5.5 15a7 7 0 0 0 12.3 2.3L20 14M4 10l2.2-3.3A7 7 0 0 1 18.5 9"/></svg>',
   x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
   share: '<svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>',
   timer: '<svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6"/></svg>',
-  cart: '<svg viewBox="0 0 24 24"><path d="M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>',
+  bag: '<svg viewBox="0 0 24 24"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><path d="M3 6h18M16 10a4 4 0 0 1-8 0"/></svg>',
+  cook: '<svg viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>',
+  check: '<svg viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg>',
+  plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
+  users: '<svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
+  search: '<svg class="s-ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>',
+  key: '<svg viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3L20 3M17 6l3 3M14.5 8.5l2.5 2.5"/></svg>',
 };
 
 function toast(msg) {
   const t = document.getElementById('toast');
   t.textContent = msg; t.hidden = false;
   clearTimeout(toast._t); toast._t = setTimeout(() => { t.hidden = true; }, 2200);
+}
+
+/* ---------- adaptive dish tint (sampled locally via canvas) ---------- */
+const TINT_CACHE = {};
+const FALLBACK_TINT = [44, 72, 58];
+function applyTint(shell, rgb) {
+  if (!shell || !rgb) return;
+  const [r, g, b] = rgb;
+  shell.style.setProperty('--tint-r', r);
+  shell.style.setProperty('--tint-g', g);
+  shell.style.setProperty('--tint-b', b);
+  shell.style.setProperty('--tint-base', `rgb(${r}, ${g}, ${b})`);
+  shell.style.setProperty('--tint-deep', `rgb(${Math.max(16, r - 24)}, ${Math.max(14, g - 22)}, ${Math.max(12, b - 18)})`);
+}
+function sampleDishTint(id, imgEl, shell) {
+  if (TINT_CACHE[id]) { applyTint(shell, TINT_CACHE[id]); return; }
+  const run = () => {
+    try {
+      const c = document.createElement('canvas');
+      c.width = 24; c.height = 24;
+      const ctx = c.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(imgEl, 0, 0, 24, 24);
+      // Sample the lower half where the hero dissolves into the editorial header.
+      const d = ctx.getImageData(0, 12, 24, 12).data;
+      let r = 0, g = 0, b = 0, n = 0;
+      for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; n++; }
+      if (!n) return;
+      r /= n; g /= n; b /= n;
+      // Gently enrich chroma and clamp luminance to a rich dark velvet tone for crisp white text.
+      const avg = (r + g + b) / 3;
+      r = avg + (r - avg) * 1.25;
+      g = avg + (g - avg) * 1.25;
+      b = avg + (b - avg) * 1.25;
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b || 1;
+      const target = Math.min(76, Math.max(46, lum * 0.52));
+      const scale = target / lum;
+      const rgb = [
+        Math.round(Math.min(115, Math.max(24, r * scale))),
+        Math.round(Math.min(105, Math.max(22, g * scale))),
+        Math.round(Math.min(100, Math.max(20, b * scale))),
+      ];
+      TINT_CACHE[id] = rgb;
+      applyTint(shell, rgb);
+    } catch (e) {
+      applyTint(shell, FALLBACK_TINT);
+    }
+  };
+  if (imgEl.complete && imgEl.naturalWidth) run();
+  else imgEl.addEventListener('load', run, { once: true });
 }
 
 /* ---------- quantities ---------- */
@@ -209,6 +267,7 @@ function updateBadge() {
 }
 
 /* ---------- picker ---------- */
+function maxPickSize() { return Math.max(1, Math.min(MAX_PICK_SIZE, RECIPES.length || MAX_PICK_SIZE)); }
 function weightFor(id, history, now) {
   const last = history[id];
   if (!last) return 100; // never picked: most likely
@@ -229,13 +288,16 @@ function draw(n, keep) {
   return out;
 }
 function currentPicks() {
-  const size = store.get('pickSize', 5);
+  const cap = maxPickSize();
+  const rawSize = parseInt(store.get('pickSize', DEFAULT_PICK_SIZE), 10) || DEFAULT_PICK_SIZE;
+  const size = Math.min(cap, Math.max(1, rawSize));
   let picks = store.get('picks', []).filter(id => BY_ID[id]);
   const locks = store.get('locks', []).filter(id => picks.includes(id));
-  if (picks.length !== Math.min(size, RECIPES.length)) {
+  const target = Math.min(size, RECIPES.length);
+  if (picks.length !== target) {
     picks = picks.filter(id => locks.includes(id)).concat(picks.filter(id => !locks.includes(id)));
-    if (picks.length > size) picks = picks.slice(0, Math.max(size, locks.length));
-    else picks = picks.concat(draw(size - picks.length, picks));
+    if (picks.length > target) picks = picks.slice(0, Math.max(target, locks.length));
+    else picks = picks.concat(draw(target - picks.length, picks));
     store.set('picks', picks);
     sync.replace({ picks }, true);
   }
@@ -255,29 +317,59 @@ function reroll() {
 
 function tile(r, opts = {}) {
   const inWeek = week.get(r.id);
-  return `<div class="tile${opts.locked ? ' locked' : ''}${opts.big ? ' big' : ''}" data-open="${r.id}" role="button" tabindex="0">
+  const meta = [r.source && r.source.brand, inWeek && r.time_minutes ? r.time_minutes + ' min' : (opts.wide && r.subtitle ? r.subtitle : '')].filter(Boolean).join(' · ');
+  const topLeft = inWeek
+    ? `<span class="tile-badge inweek">✓ ${inWeek.servings}p</span>`
+    : (r.time_minutes ? `<span class="tile-badge glass-pill">${r.time_minutes}m</span>` : '<span></span>');
+  return `<div class="tile${opts.locked ? ' locked' : ''}${opts.wide ? ' wide' : ''}" data-open="${r.id}" role="button" tabindex="0">
     <div class="ph"><img src="${esc(r.image)}" alt="" loading="lazy"></div>
-    <div class="t">${esc(r.title)}</div>
-    ${inWeek ? `<span class="inweek">✓ ${inWeek.servings}</span>` : ''}
-    ${opts.lockable ? `<button class="lock" data-lock="${r.id}" aria-label="${opts.locked ? 'Unlock' : 'Lock'}">${opts.locked ? icon.lock : icon.unlock}</button>` : ''}
+    <div class="scrim"></div>
+    <div class="tile-top">
+      ${topLeft}
+      ${opts.lockable ? `<button class="lock" data-lock="${r.id}" aria-label="${opts.locked ? 'Unlock' : 'Lock'}">${opts.locked ? icon.lock : icon.unlock}</button>` : ''}
+    </div>
+    <div class="tile-meta">
+      ${opts.wide ? '<div class="tile-eyebrow">Spotlight pick</div>' : ''}
+      <div class="t">${esc(r.title)}</div>
+      ${meta ? `<div class="sub">${esc(meta)}</div>` : ''}
+    </div>
   </div>`;
 }
 
 function renderPick() {
-  setHeader('What shall we eat?', 'pick');
-  if (!RECIPES.length) { $view.innerHTML = '<p class="empty">No recipes yet.</p>'; return; }
+  setTab('pick');
+  if (!RECIPES.length) { $view.innerHTML = '<div class="page"><p class="empty">No recipes yet.</p></div>'; return; }
   const { picks, locks, size } = currentPicks();
-  $view.innerHTML = `${syncBar()}
-    <div class="toolbar">
-      <span class="hint">Tap a meal to add it. Lock to keep.</span>
-      <div class="seg" role="group" aria-label="How many">
-        <button data-size="5" class="${size === 5 ? 'on' : ''}">5</button>
-        <button data-size="10" class="${size === 10 ? 'on' : ''}">10</button>
+  const cap = maxPickSize();
+  const odd = picks.length > 1 && picks.length % 2 === 1;
+  const single = picks.length === 1;
+  $view.innerHTML = `<div class="page">
+    <div class="masthead">
+      <div>
+        <div class="eyebrow">Meal picker</div>
+        <h1>What shall<br>we eat?</h1>
+      </div>
+      <div class="pick-ctrl">
+        <span class="lbl">Meals</span>
+        <div class="stepper compact elevated" role="group" aria-label="Number of meals to pick">
+          <button id="pickMinus" ${size <= 1 ? 'disabled' : ''} aria-label="Fewer meals">−</button>
+          <output>${size}</output>
+          <button id="pickPlus" ${size >= cap ? 'disabled' : ''} aria-label="More meals">+</button>
+        </div>
       </div>
     </div>
-    <div class="grid">${picks.map(id => tile(BY_ID[id], { lockable: true, locked: locks.includes(id) })).join('')}</div>
-    <div class="reroll-bar"><button class="btn" id="reroll">${icon.dice} Reroll${locks.length ? ' unlocked' : ''}</button></div>`;
-  $view.querySelectorAll('[data-size]').forEach(b => b.onclick = () => { store.set('pickSize', +b.dataset.size); sync.replace({ pickSize: +b.dataset.size }); renderPick(); });
+    ${syncBar()}
+    <div class="grid${single ? ' one' : ''}">${picks.map((id, i) => tile(BY_ID[id], { lockable: true, locked: locks.includes(id), wide: odd && i === 0 })).join('')}</div>
+    <div class="reroll-bar"><button class="btn" id="reroll">${icon.dice} Reroll${locks.length ? ' unlocked' : ''}</button></div>
+  </div>`;
+  const setSize = n => {
+    const next = Math.min(cap, Math.max(1, n));
+    store.set('pickSize', next);
+    sync.replace({ pickSize: next });
+    renderPick();
+  };
+  $view.querySelector('#pickMinus').onclick = () => setSize(size - 1);
+  $view.querySelector('#pickPlus').onclick = () => setSize(size + 1);
   $view.querySelector('#reroll').onclick = reroll;
   $view.querySelectorAll('[data-lock]').forEach(b => b.onclick = e => {
     e.stopPropagation();
@@ -294,7 +386,11 @@ function renderPick() {
 }
 
 function bindTiles(onChange) {
-  $view.querySelectorAll('[data-open]').forEach(t => t.onclick = () => openSheet(t.dataset.open, onChange));
+  $view.querySelectorAll('[data-open]').forEach(t => {
+    const act = () => openSheet(t.dataset.open, onChange);
+    t.onclick = act;
+    t.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); act(); } };
+  });
 }
 
 /* ---------- bottom sheet ---------- */
@@ -311,7 +407,7 @@ function openSheet(id, onChange) {
       <div class="acts">
         <button class="btn block" id="sAdd">${existing ? 'Update this week' : 'Add to this week'}</button>
         ${existing ? '<button class="btn secondary block" id="sRemove">Remove from this week</button>' : ''}
-        <a class="btn secondary block" href="#/r/${r.id}" id="sView">View recipe</a>
+        <a class="btn secondary block" href="#/r/${r.id}" id="sView">Open full recipe</a>
       </div>`;
     bindStepper(sheet, v => { s = v; draw(); });
     sheet.querySelector('#sAdd').onclick = () => { week.set(id, s); store.set('servings', s); close(); toast(existing ? 'Updated' : 'Added to this week'); onChange && onChange(); };
@@ -325,7 +421,7 @@ function openSheet(id, onChange) {
     if (history.state && history.state.sheet) { sheetGoTo = goTo || null; history.back(); }
     else if (goTo) location.hash = goTo;
   };
-  bd.onclick = close;
+  bd.onclick = () => close();
   draw();
   sheet.hidden = false; bd.hidden = false;
   history.pushState({ sheet: true }, '');
@@ -337,8 +433,10 @@ window.addEventListener('popstate', () => {
   if (sheetGoTo) { const h = sheetGoTo; sheetGoTo = null; location.hash = h; }
 });
 
-function stepper(v, small) {
-  return `<div class="stepper${small ? ' small' : ''}"><button data-step="-1" ${v <= 1 ? 'disabled' : ''} aria-label="Fewer">−</button><output>${small ? v : v + (v === 1 ? ' person' : ' people')}</output><button data-step="1" ${v >= 12 ? 'disabled' : ''} aria-label="More">+</button></div>`;
+function stepper(v, mode) {
+  const cls = mode === 'small' ? ' small' : (mode === 'compact' ? ' compact' : '');
+  const label = mode === 'small' ? v + 'p' : (mode === 'compact' ? v + 'p' : v + (v === 1 ? ' person' : ' people'));
+  return `<div class="stepper${cls}"><button data-step="-1" ${v <= 1 ? 'disabled' : ''} aria-label="Fewer">−</button><output>${label}</output><button data-step="1" ${v >= 12 ? 'disabled' : ''} aria-label="More">+</button></div>`;
 }
 function bindStepper(root, cb, getV) {
   root.querySelectorAll('[data-step]').forEach(b => b.onclick = e => {
@@ -351,33 +449,58 @@ function bindStepper(root, cb, getV) {
 
 /* ---------- this week ---------- */
 function renderWeek() {
-  setHeader('This week', 'week');
+  setTab('week');
   const w = week.all();
-  const who = sync.status === 'in' && sync.user ? `<p class="from synced">Shared · signed in as ${esc(sync.user.name)} · <button class="linkish" id="syncOut">Sign out</button></p>` : '';
+  const who = sync.status === 'in' && sync.user ? `<p class="synced">Shared · signed in as ${esc(sync.user.name)} · <button class="linkish" id="syncOut">Sign out</button></p>` : '';
   if (!w.length) {
-    $view.innerHTML = `${syncBar()}<div class="empty">Nothing picked yet.<br><a class="btn" href="#/">Pick meals</a></div>${who}`;
+    $view.innerHTML = `<div class="page">
+      <div class="masthead"><div><div class="eyebrow">Weekly plan</div><h1>This week</h1></div></div>
+      ${syncBar()}
+      <div class="empty">Nothing picked yet.<br><a class="btn" href="#/">Pick meals</a></div>
+      ${who}
+    </div>`;
     bindSyncBar();
     return;
   }
-  $view.innerHTML = `${syncBar()}
-    <div class="card rows">${w.map(x => {
+  const portions = w.reduce((a, x) => a + x.servings, 0);
+  const onList = w.filter(x => !x.skip).length;
+  $view.innerHTML = `<div class="page">
+    <div class="masthead">
+      <div>
+        <div class="eyebrow">Weekly plan</div>
+        <h1>This week</h1>
+        <p class="lead">${w.length} meal${w.length === 1 ? '' : 's'} · ${portions} portion${portions === 1 ? '' : 's'} · ${onList} on shopping list</p>
+      </div>
+    </div>
+    ${syncBar()}
+    <div class="week-list">${w.map(x => {
       const r = BY_ID[x.id];
-      return `<div class="row${x.skip ? ' skipped' : ''}" data-id="${r.id}">
+      return `<div class="week-card${x.skip ? ' skipped' : ''}" data-id="${r.id}">
         <a href="#/r/${r.id}"><img class="thumb" src="${esc(r.image)}" alt=""></a>
-        <div class="grow"><a href="#/r/${r.id}"><div class="name">${esc(r.title)}</div></a>
-          <div style="margin-top:6px">${stepper(x.servings, true)}</div>
-          <label class="onlist"><input type="checkbox" data-list="${r.id}" ${x.skip ? '' : 'checked'}> On shopping list</label></div>
+        <div class="grow">
+          <a href="#/r/${r.id}"><div class="name">${esc(r.title)}</div></a>
+          <div class="week-controls">
+            ${stepper(x.servings, 'small')}
+            <button class="bag-pill${x.skip ? ' off' : ''}" data-list="${r.id}" aria-pressed="${!x.skip}">${icon.bag}<span>${x.skip ? 'Skipped' : 'In list'}</span></button>
+          </div>
+        </div>
         <button class="icon-btn" data-rm="${r.id}" aria-label="Remove">${icon.x}</button>
       </div>`;
     }).join('')}</div>
     <div class="stack">
-      <a class="btn block" href="#/list">${icon.cart} Shopping list</a>
+      <a class="btn block" href="#/list">${icon.bag} Open shopping list</a>
       <button class="btn ghost" id="clearWeek">Clear the week</button>
-    </div>${who}`;
+    </div>
+    ${who}
+  </div>`;
   bindSyncBar();
-  bindStepper($view, (v, b) => { week.set(b.closest('.row').dataset.id, v); renderWeek(); });
+  bindStepper($view, (v, b) => { week.set(b.closest('.week-card').dataset.id, v); renderWeek(); });
   $view.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { week.remove(b.dataset.rm); renderWeek(); });
-  $view.querySelectorAll('input[data-list]').forEach(cb => cb.onchange = () => { week.setSkip(cb.dataset.list, !cb.checked); renderWeek(); });
+  $view.querySelectorAll('[data-list]').forEach(b => b.onclick = () => {
+    const x = week.get(b.dataset.list);
+    week.setSkip(b.dataset.list, !(x && x.skip));
+    renderWeek();
+  });
   $view.querySelector('#clearWeek').onclick = () => {
     if (confirm('Clear all meals from this week?')) { week.clear(); renderWeek(); }
   };
@@ -430,49 +553,89 @@ function listGroups() {
   return groups;
 }
 function renderList() {
-  setHeader('Shopping list', 'list');
+  setTab('list');
   const all = week.all();
   if (!all.length) {
-    $view.innerHTML = `<div class="empty">Add meals to this week first.<br><a class="btn" href="#/">Pick meals</a></div>`;
+    $view.innerHTML = `<div class="page">
+      <div class="masthead"><div><div class="eyebrow">Supermarket run</div><h1>Shopping list</h1></div></div>
+      <div class="empty">Add meals to this week first.<br><a class="btn" href="#/">Pick meals</a></div>
+    </div>`;
     return;
   }
   const groups = listGroups();
   const n = week.onList().length;
-  // Tap a meal to leave its ingredients off the list (same setting as the tick on This week).
+  const allItems = groups.flatMap(g => g.items);
+  const checks = store.get('checks', {});
+  const tickedCount = allItems.filter(it => checks[it.key]).length;
+  const pct = allItems.length ? Math.round((tickedCount / allItems.length) * 100) : 0;
+
+  // Tap a meal to leave its ingredients off the list (same setting as the toggle on This week).
   const meals = `<div class="count">${n} of ${all.length} meal${all.length === 1 ? '' : 's'} on the list · tap to leave one off</div>
-    <div class="chips meal-chips">${all.map(w => `<button class="chip${w.skip ? '' : ' on'}" data-meal="${w.id}" aria-pressed="${!w.skip}">${esc(BY_ID[w.id].title)}</button>`).join('')}</div>`;
+    <div class="meal-chips">${all.map(w => {
+      const r = BY_ID[w.id];
+      return `<button class="meal-chip${w.skip ? '' : ' on'}" data-meal="${w.id}" aria-pressed="${!w.skip}">
+        <img src="${esc(r.image)}" alt=""><span>${esc(r.title)}</span>
+      </button>`;
+    }).join('')}</div>`;
+
   const bindMeals = () => $view.querySelectorAll('[data-meal]').forEach(b => b.onclick = () => {
     const x = week.all().find(w => w.id === b.dataset.meal);
-    week.setSkip(b.dataset.meal, !(x && x.skip) ? true : false);
+    week.setSkip(b.dataset.meal, !(x && x.skip));
     renderList();
   });
+
   if (!groups.length) {
-    $view.innerHTML = `${meals}<div class="empty">Every meal is left off the list.</div>`;
+    $view.innerHTML = `<div class="page">
+      <div class="masthead"><div><div class="eyebrow">Supermarket run</div><h1>Shopping list</h1></div></div>
+      ${meals}<div class="empty">Every meal is left off the list.</div>
+    </div>`;
     bindMeals();
     return;
   }
-  const checks = store.get('checks', {});
-  $view.innerHTML = `
+
+  $view.innerHTML = `<div class="page">
+    <div class="masthead">
+      <div>
+        <div class="eyebrow">Supermarket run</div>
+        <h1>Shopping list</h1>
+      </div>
+      <span class="prog-badge" id="shopProg">${tickedCount} of ${allItems.length}</span>
+    </div>
+    <div class="prog-track"><div class="prog-fill" id="shopFill" style="width:${pct}%"></div></div>
     ${meals}
     <div class="list-actions">
-      <button class="btn" id="share">${icon.share} Share</button>
+      <button class="btn dark" id="share">${icon.share} Share</button>
       <button class="btn secondary" id="untick">Untick all</button>
     </div>
     ${groups.map(g => `<div class="section-h">${esc(g.title)}</div>
-      <div class="card rows">${g.items.map(it => `
-        <label class="check${checks[it.key] ? ' done' : ''}">
+      <div class="card rows">${g.items.map(it => {
+        const amt = fmtTotal(it);
+        return `<label class="check${checks[it.key] ? ' done' : ''}">
           <input type="checkbox" data-key="${esc(it.key)}" ${checks[it.key] ? 'checked' : ''}>
           <div class="grow"><div><span class="item">${esc(it.name)}</span>${it.optional ? ' <span class="from">(optional)</span>' : ''}</div>
             <div class="from">${esc(it.from.join(', '))}</div></div>
-          <span class="amt">${esc(fmtTotal(it))}${it.estimated ? '*' : ''}</span>
-        </label>`).join('')}</div>`).join('')}
-    <p class="from" style="margin:14px 4px">* approximate amount</p>`;
+          ${amt ? `<span class="amt">${esc(amt)}${it.estimated ? '*' : ''}</span>` : ''}
+        </label>`;
+      }).join('')}</div>`).join('')}
+    <p class="footnote">* approximate amount</p>
+  </div>`;
+
+  const updateProgress = () => {
+    const c = store.get('checks', {});
+    const done = allItems.filter(it => c[it.key]).length;
+    const p = allItems.length ? Math.round((done / allItems.length) * 100) : 0;
+    const pb = $view.querySelector('#shopProg');
+    const pf = $view.querySelector('#shopFill');
+    if (pb) pb.textContent = done + ' of ' + allItems.length;
+    if (pf) pf.style.width = p + '%';
+  };
   $view.querySelectorAll('input[data-key]').forEach(cb => cb.onchange = () => {
     const c = store.get('checks', {});
     if (cb.checked) c[cb.dataset.key] = true; else delete c[cb.dataset.key];
     store.set('checks', c);
     sync.merge({ checks: { [cb.dataset.key]: cb.checked ? true : sync.DEL } });
     cb.closest('.check').classList.toggle('done', cb.checked);
+    updateProgress();
   });
   $view.querySelector('#untick').onclick = () => { store.set('checks', {}); sync.replace({ checks: {} }); renderList(); };
   $view.querySelector('#share').onclick = shareList;
@@ -500,19 +663,26 @@ async function shareList() {
 /* ---------- all recipes ---------- */
 let allFilter = { q: '', chip: '' };
 function renderAll() {
-  setHeader('All recipes', 'all');
+  setTab('all');
   const brands = [...new Set(RECIPES.map(r => r.source.brand).filter(Boolean))].sort();
   const tagCount = {};
   RECIPES.forEach(r => (r.tags || []).forEach(t => { tagCount[t] = (tagCount[t] || 0) + 1; }));
   const tags = Object.keys(tagCount).sort((a, b) => tagCount[b] - tagCount[a] || a.localeCompare(b));
-  $view.innerHTML = `
-    <div class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
-      <input type="search" id="q" placeholder="Search recipes or ingredients" value="${esc(allFilter.q)}" autocomplete="off"></div>
+  $view.innerHTML = `<div class="page">
+    <div class="masthead"><div><div class="eyebrow">Library</div><h1>All recipes</h1></div></div>
+    <div class="search">${icon.search}
+      <input type="search" id="q" placeholder="Search recipes or ingredients" value="${esc(allFilter.q)}" autocomplete="off">
+      <button class="s-clr" id="qClr" aria-label="Clear search" ${allFilter.q ? '' : 'hidden'}>${icon.x}</button>
+    </div>
     <div class="chips">${['', ...brands.map(b => 'b:' + b), ...tags.map(t => 't:' + t)].map(c =>
       `<button class="chip${allFilter.chip === c ? ' on' : ''}" data-chip="${esc(c)}">${esc(c ? c.slice(2) : 'All')}</button>`).join('')}</div>
     <div class="count" id="count"></div>
-    <div class="grid" id="allGrid"></div>`;
+    <div class="grid" id="allGrid"></div>
+  </div>`;
+  const qEl = $view.querySelector('#q');
+  const qClr = $view.querySelector('#qClr');
   const draw = () => {
+    qClr.hidden = !allFilter.q;
     const q = allFilter.q.trim().toLowerCase();
     const list = RECIPES.filter(r => {
       if (allFilter.chip.startsWith('b:') && r.source.brand !== allFilter.chip.slice(2)) return false;
@@ -523,9 +693,14 @@ function renderAll() {
     });
     $view.querySelector('#count').textContent = list.length + ' recipe' + (list.length === 1 ? '' : 's');
     $view.querySelector('#allGrid').innerHTML = list.map(r => tile(r).replace('data-open=', 'data-go=')).join('');
-    $view.querySelectorAll('[data-go]').forEach(t => t.onclick = () => { location.hash = '#/r/' + t.dataset.go; });
+    $view.querySelectorAll('[data-go]').forEach(t => {
+      const go = () => { location.hash = '#/r/' + t.dataset.go; };
+      t.onclick = go;
+      t.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } };
+    });
   };
-  $view.querySelector('#q').oninput = e => { allFilter.q = e.target.value; draw(); };
+  qEl.oninput = e => { allFilter.q = e.target.value; draw(); };
+  qClr.onclick = () => { allFilter.q = ''; qEl.value = ''; qEl.focus(); draw(); };
   $view.querySelectorAll('[data-chip]').forEach(b => b.onclick = () => {
     allFilter.chip = allFilter.chip === b.dataset.chip ? '' : b.dataset.chip;
     $view.querySelectorAll('[data-chip]').forEach(x => x.classList.toggle('on', x.dataset.chip === allFilter.chip));
@@ -535,68 +710,180 @@ function renderAll() {
 }
 
 /* ---------- recipe view ---------- */
-let timers = {}; // key -> {end, int, el}
+let timers = {}; // key -> {end, int, el, sec, label, rang}
+let recipeSection = 'all'; // 'all' | 'ings' | 'method'
 function renderRecipe(id) {
   const r = BY_ID[id];
   if (!r) { location.hash = '#/all'; return; }
-  setHeader(r.title, null, true);
-  const inWeek = week.get(id);
-  let s = store.get('rs.' + id, inWeek ? inWeek.servings : defaultServings(r));
+  setTab(null, true);
+  recipeSection = 'all';
+  const inWeekInit = week.get(id);
+  let s = store.get('rs.' + id, inWeekInit ? inWeekInit.servings : defaultServings(r));
   const doneKey = 'done.' + id;
+  const prepKey = 'prep.' + id;
 
   const draw = () => {
+    const inWeek = week.get(id);
     const done = store.get(doneKey, []);
+    const prep = store.get(prepKey, []);
     const main = r.ingredients.filter(i => !i.staple || i.qty);
     const seen = new Set();
     const staples = r.ingredients.filter(i => i.staple && !i.qty && !seen.has(i.display) && seen.add(i.display));
-    $view.innerHTML = `
-      <div class="hero"><img src="${esc(r.image)}" alt=""></div>
-      <div class="r-head"><h2>${esc(r.title)}</h2>${r.subtitle ? `<div class="subt">${esc(r.subtitle)}</div>` : ''}
-        <div class="meta">${r.time_minutes ? `<span>${r.time_minutes} min</span>` : ''}<span>${esc(r.source.brand || '')}</span></div></div>
-      <div class="serve-bar"><span class="lbl">Servings</span>${stepper(s)}</div>
-      <div class="card"><ul class="ings">
-        ${main.map(i => {
-          const q = qtyFor(i, s);
-          const qs = q ? fmtMeasure(q.amount, q.unit) + (q.metric ? ' (' + fmtMeasure(q.metric.amount, q.metric.unit) + ')' : '') : '';
-          const nm = q && q.unit === '' ? plural(i.display, q.amount) : i.display;
-          return `<li><span class="q">${esc(qs)}</span><span class="n">${esc(nm)}${i.optional ? ' <span class="tag">optional</span>' : ''}${i.estimated ? ' <span class="tag">approx.</span>' : ''}</span></li>`;
-        }).join('')}
-        ${staples.length ? `<li><span class="q"></span><span class="n staples">Plus ${esc(staples.map(i => i.display).join(', '))}</span></li>` : ''}
-      </ul></div>
-      <div class="r-actions">
-        <button class="btn${inWeek ? ' secondary' : ''}" id="rWeek">${inWeek ? '✓ In this week' : 'Add to this week'}</button>
+    const nextIdx = r.steps.findIndex((_, k) => !done.includes(k));
+    const pct = r.steps.length ? Math.round((done.length / r.steps.length) * 100) : 0;
+    const showIngs = recipeSection === 'all' || recipeSection === 'ings';
+    const showMethod = recipeSection === 'all' || recipeSection === 'method';
+    const subtitleParts = [r.source && r.source.brand, r.subtitle].filter(Boolean).join(' · ');
+
+    $view.innerHTML = `<div class="recipe-shell" id="recipeShell">
+      <div class="r-hero">
+        <img src="${esc(r.image)}" alt="" id="rHeroImg">
+        <div class="r-hero-top-scrim"></div>
+        <div class="r-hero-melt"></div>
+        <div class="r-floatbar">
+          <button class="r-back glass-pill" id="rBack" aria-label="Back">${icon.back}</button>
+          <span class="r-awake glass-pill" id="awake" hidden>Screen on</span>
+        </div>
       </div>
-      <div class="section-h">Method</div>
-      <ol class="steps">${r.steps.map((st, k) => `
-        <li class="step${done.includes(k) ? ' done' : ''}" data-k="${k}">
-          <span class="num">${st.n}</span>
-          <div class="body">${st.title ? `<div class="st">${esc(st.title)}</div>` : ''}
-            <div class="tx">${renderStep(st.text, r, s)}</div>
-            ${st.timer_seconds ? `<button class="timer" data-timer="${id}:${k}" data-sec="${st.timer_seconds}">${icon.timer}<span>${fmtTime(st.timer_seconds)}</span></button>` : ''}
-          </div></li>`).join('')}</ol>
-      ${done.length ? '<div class="stack"><button class="btn ghost" id="resetSteps">Reset steps</button></div>' : ''}
-      ${r.notes && r.notes.length ? `<details class="notes"><summary>Notes</summary><ul>${r.notes.map(n => `<li>${esc(n.text.replace(/^CHECK:\s*/, ''))}</li>`).join('')}</ul></details>` : ''}`;
+
+      <div class="r-banner">
+        <h1>${esc(r.title)}</h1>
+        ${subtitleParts ? `<div class="subt">${esc(subtitleParts)}</div>` : ''}
+        <div class="r-stats">
+          <div class="r-stat"><div class="k">Cook Time</div><div class="v">${r.time_minutes ? r.time_minutes + ' min' : '—'}</div></div>
+          <div class="r-stat"><div class="k">Servings</div><div class="v">${s} ${s === 1 ? 'person' : 'people'}</div></div>
+          <div class="r-stat"><div class="k">Progress</div><div class="v">${done.length}/${r.steps.length} steps</div></div>
+        </div>
+        <div class="r-tiles">
+          <button class="glass-tile" id="rCook">${icon.cook}<span>Cook mode</span></button>
+          <button class="glass-tile${inWeek ? ' on' : ''}" id="rWeek">${inWeek ? icon.check : icon.plus}<span>${inWeek ? 'In week' : 'Add week'}</span></button>
+          <button class="glass-tile" id="rServeTile">${icon.users}<span>${s} servings</span></button>
+        </div>
+      </div>
+
+      <div class="r-sheet">
+        <div class="r-seg" role="tablist" aria-label="Recipe sections">
+          <button data-rsec="all" class="${recipeSection === 'all' ? 'on' : ''}">All</button>
+          <button data-rsec="ings" class="${recipeSection === 'ings' ? 'on' : ''}">Ingredients (${main.length})</button>
+          <button data-rsec="method" class="${recipeSection === 'method' ? 'on' : ''}">Method (${r.steps.length})</button>
+        </div>
+
+        ${showIngs ? `
+          <div id="ingsSec" style="margin-bottom:26px">
+            <div class="r-sec-head">
+              <div>
+                <h2>Ingredients</h2>
+                <div class="hint">Tap items as you prep</div>
+              </div>
+              ${stepper(s, 'compact')}
+            </div>
+            <div class="card"><ul class="ings">
+              ${main.map(i => {
+                const q = qtyFor(i, s);
+                const qs = q ? fmtMeasure(q.amount, q.unit) + (q.metric ? ' (' + fmtMeasure(q.metric.amount, q.metric.unit) + ')' : '') : '';
+                const nm = q && q.unit === '' ? plural(i.display, q.amount) : i.display;
+                const isPrepped = prep.includes(i.id);
+                return `<li data-prep="${esc(i.id)}" class="${isPrepped ? 'prepped' : ''}">
+                  <span class="pdot">${isPrepped ? '✓' : ''}</span>
+                  <span class="q">${esc(qs)}</span>
+                  <span class="n">${esc(nm)}${i.optional ? ' <span class="tag">optional</span>' : ''}${i.estimated ? ' <span class="tag">approx.</span>' : ''}</span>
+                </li>`;
+              }).join('')}
+              ${staples.length ? `<li class="staple-row">Plus ${esc(staples.map(i => i.display).join(', '))}</li>` : ''}
+            </ul></div>
+            ${prep.length ? '<div style="text-align:right;margin-top:6px"><button class="btn ghost" id="resetPrep">Reset prep ticks</button></div>' : ''}
+          </div>
+        ` : ''}
+
+        ${showMethod ? `
+          <div id="methodSec">
+            <div class="r-sec-head">
+              <h2>Method</h2>
+              <span class="r-sec-pct">${pct}% complete</span>
+            </div>
+            <div class="prog-track"><div class="prog-fill" style="width:${pct}%"></div></div>
+            <ol class="steps">${r.steps.map((st, k) => {
+              const isDone = done.includes(k);
+              const isActive = k === nextIdx;
+              const label = st.title || ('Step ' + st.n);
+              return `<li class="step${isDone ? ' done' : ''}${isActive ? ' active' : ''}" data-k="${k}">
+                <span class="num">${st.n}</span>
+                <div class="body">
+                  ${(st.title || isActive) ? `<div class="step-top"><span class="st">${esc(st.title || ('Step ' + st.n))}</span>${isActive ? '<span class="step-next">Up next</span>' : ''}</div>` : ''}
+                  <div class="tx">${renderStep(st.text, r, s)}</div>
+                  ${st.timer_seconds ? `<button class="timer" data-timer="${id}:${k}" data-sec="${st.timer_seconds}" data-label="${esc(label)}">${icon.timer}<span>${fmtTime(st.timer_seconds)}</span></button>` : ''}
+                </div>
+              </li>`;
+            }).join('')}</ol>
+            ${done.length ? '<div class="stack"><button class="btn ghost" id="resetSteps">Reset steps</button></div>' : ''}
+          </div>
+        ` : ''}
+
+        ${(r.notes && r.notes.length) || (r.source && r.source.url) ? `<details class="notes"><summary>Notes</summary><ul>
+          ${(r.notes || []).map(n => `<li>${esc(n.text.replace(/^CHECK:\s*/, ''))}</li>`).join('')}
+          ${r.source && r.source.url ? `<li><a href="${esc(r.source.url)}" target="_blank" rel="noopener">Open original recipe ↗</a></li>` : ''}
+        </ul></details>` : ''}
+      </div>
+    </div>`;
+
+    const shell = $view.querySelector('#recipeShell');
+    const heroImg = $view.querySelector('#rHeroImg');
+    sampleDishTint(id, heroImg, shell);
+    wake.show();
+
+    $view.querySelector('#rBack').onclick = () => { if (history.length > 1) history.back(); else location.hash = '#/'; };
+    $view.querySelector('#rCook').onclick = () => {
+      recipeSection = 'method';
+      draw();
+      const ms = $view.querySelector('#methodSec');
+      if (ms) ms.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    };
+    $view.querySelector('#rWeek').onclick = () => {
+      if (week.has(id)) { week.remove(id); toast('Removed from this week'); }
+      else { week.set(id, s); toast('Added to this week'); }
+      const y = scrollY; draw(); scrollTo(0, y);
+    };
+    $view.querySelector('#rServeTile').onclick = () => {
+      const cycle = [2, 3, 4, 6, 1];
+      const idx = cycle.indexOf(s);
+      s = idx >= 0 ? cycle[(idx + 1) % cycle.length] : 2;
+      store.set('rs.' + id, s);
+      const y = scrollY; draw(); scrollTo(0, y);
+      toast(s + (s === 1 ? ' serving' : ' servings'));
+    };
+
+    $view.querySelectorAll('[data-rsec]').forEach(b => b.onclick = () => {
+      recipeSection = b.dataset.rsec;
+      const y = scrollY; draw(); scrollTo(0, y);
+    });
 
     bindStepper($view, v => { s = v; store.set('rs.' + id, s); const y = scrollY; draw(); scrollTo(0, y); }, () => s);
-    $view.querySelector('#rWeek').onclick = () => {
-      if (week.has(id)) { location.hash = '#/week'; return; }
-      week.set(id, s); toast('Added to this week'); draw();
-    };
+
+    $view.querySelectorAll('[data-prep]').forEach(el => el.onclick = () => {
+      const pid = el.dataset.prep;
+      let p = store.get(prepKey, []);
+      p = p.includes(pid) ? p.filter(x => x !== pid) : p.concat(pid);
+      store.set(prepKey, p);
+      const y = scrollY; draw(); scrollTo(0, y);
+    });
+    const rp = $view.querySelector('#resetPrep');
+    if (rp) rp.onclick = () => { store.set(prepKey, []); const y = scrollY; draw(); scrollTo(0, y); };
+
     $view.querySelectorAll('.step').forEach(el => el.onclick = e => {
       if (e.target.closest('.timer')) return;
       const k = +el.dataset.k;
       let d = store.get(doneKey, []);
       d = d.includes(k) ? d.filter(x => x !== k) : d.concat(k);
       store.set(doneKey, d);
-      el.classList.toggle('done', d.includes(k));
-      if (d.length && !$view.querySelector('#resetSteps')) draw();
+      const y = scrollY; draw(); scrollTo(0, y);
     });
     const rs = $view.querySelector('#resetSteps');
-    if (rs) rs.onclick = () => { store.set(doneKey, []); draw(); };
+    if (rs) rs.onclick = () => { store.set(doneKey, []); const y = scrollY; draw(); scrollTo(0, y); };
+
     $view.querySelectorAll('[data-timer]').forEach(b => {
       const key = b.dataset.timer;
       if (timers[key]) { timers[key].el = b; tickTimer(key); }
-      b.onclick = e => { e.stopPropagation(); toggleTimer(key, +b.dataset.sec, b); };
+      b.onclick = e => { e.stopPropagation(); toggleTimer(key, +b.dataset.sec, b, b.dataset.label); };
     });
   };
   draw();
@@ -608,24 +895,58 @@ function fmtTime(sec) {
   const m = Math.floor(sec / 60), s = sec % 60;
   return m + ':' + String(s).padStart(2, '0');
 }
-function toggleTimer(key, sec, el) {
+function toggleTimer(key, sec, el, label) {
   const t = timers[key];
-  if (t) { clearInterval(t.int); delete timers[key]; el.className = 'timer'; el.querySelector('span').textContent = fmtTime(sec); return; }
-  timers[key] = { end: Date.now() + sec * 1000, el, sec, int: setInterval(() => tickTimer(key), 250) };
+  if (t) {
+    clearInterval(t.int); delete timers[key];
+    if (el) { el.className = 'timer'; el.querySelector('span').textContent = fmtTime(sec); }
+    updateFloatTimer();
+    return;
+  }
+  timers[key] = { end: Date.now() + sec * 1000, el, sec, label: label || 'Timer', int: setInterval(() => tickTimer(key), 250) };
   unlockAudio();
   tickTimer(key);
 }
 function tickTimer(key) {
   const t = timers[key];
-  if (!t || !t.el) return;
+  if (!t) return;
   const left = (t.end - Date.now()) / 1000;
-  const span = t.el.querySelector('span');
-  if (left <= 0) {
-    t.el.className = 'timer finished'; span.textContent = 'Done – tap to reset';
-    if (!t.rang) { t.rang = true; ring(); }
-  } else {
-    t.el.className = 'timer running'; span.textContent = fmtTime(Math.ceil(left));
+  if (t.el && document.body.contains(t.el)) {
+    const span = t.el.querySelector('span');
+    if (left <= 0) {
+      t.el.className = 'timer finished'; span.textContent = 'Done – tap to reset';
+    } else {
+      t.el.className = 'timer running'; span.textContent = fmtTime(Math.ceil(left));
+    }
   }
+  if (left <= 0 && !t.rang) { t.rang = true; ring(); }
+  updateFloatTimer();
+}
+function updateFloatTimer() {
+  const keys = Object.keys(timers);
+  if (!keys.length) { $floatTimer.hidden = true; $floatTimer.dataset.sig = ''; return; }
+  // Show the timer closest to finishing (or already finished).
+  keys.sort((a, b) => timers[a].end - timers[b].end);
+  const key = keys[0], t = timers[key];
+  const left = (t.end - Date.now()) / 1000;
+  const finished = left <= 0;
+  const clock = finished ? 'Done!' : fmtTime(Math.ceil(left));
+  const sig = `${key}|${keys.length}|${finished ? 1 : 0}`;
+  $floatTimer.hidden = false;
+  if ($floatTimer.dataset.sig === sig) {
+    const c = $floatTimer.querySelector('.ft-clock');
+    if (c && c.textContent !== clock) c.textContent = clock;
+    return;
+  }
+  $floatTimer.dataset.sig = sig;
+  $floatTimer.className = 'float-timer' + (finished ? ' finished' : '');
+  const extra = keys.length > 1 ? ` (+${keys.length - 1})` : '';
+  $floatTimer.innerHTML = `<div class="ft-left">${icon.timer}<span>${esc(t.label + extra)}</span></div>
+    <div class="ft-right">
+      <span class="ft-clock">${clock}</span>
+      <button class="ft-stop" id="ftStop">${finished ? 'Dismiss' : 'Stop'}</button>
+    </div>`;
+  $floatTimer.querySelector('#ftStop').onclick = () => toggleTimer(key, t.sec, t.el, t.label);
 }
 let audioCtx;
 function unlockAudio() { try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume(); } catch (e) { /* ignore */ } }
@@ -658,7 +979,10 @@ const wake = {
     this.show();
   },
   off() { this.want = false; if (this.lock) { this.lock.release(); this.lock = null; } this.show(); },
-  show() { document.getElementById('awake').hidden = !(this.want && this.lock); },
+  show() {
+    const el = document.getElementById('awake');
+    if (el) el.hidden = !(this.want && this.lock);
+  },
 };
 document.addEventListener('click', () => { if (wake.want && !wake.lock) wake.on(); });
 document.addEventListener('visibilitychange', () => {
@@ -666,12 +990,11 @@ document.addEventListener('visibilitychange', () => {
 });
 
 /* ---------- routing ---------- */
-function setHeader(text, tab, back) {
-  $title.textContent = text;
-  $back.hidden = !back;
+function setTab(tab, inRecipe) {
+  document.body.classList.toggle('in-recipe', !!inRecipe);
   document.querySelectorAll('.tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === tab));
+  updateFloatTimer();
 }
-$back.onclick = () => { if (history.length > 1) history.back(); else location.hash = '#/'; };
 
 function route() {
   if (!RECIPES.length && document.body.classList.contains('locked-app')) return;
@@ -724,13 +1047,15 @@ async function loadVault() {
 }
 function showUnlock(wrong) {
   document.body.classList.add('locked-app');
-  setHeader('Recipes');
-  $view.innerHTML = `<form class="unlock" id="unlock">
+  setTab(null, false);
+  $view.innerHTML = `<div class="unlock-wrap"><form class="unlock" id="unlock">
+      <div class="unlock-mark">${icon.key}</div>
+      <h1>Recipes</h1>
       <p>Enter the password to open the recipes.</p>
       <input type="password" id="pw" autocomplete="current-password" placeholder="Password" required>
       ${wrong ? '<p class="err">Wrong password.</p>' : ''}
       <button class="btn block" type="submit">Open</button>
-    </form>`;
+    </form></div>`;
   const pw = $view.querySelector('#pw');
   pw.focus();
   $view.querySelector('#unlock').onsubmit = async e => {
@@ -754,7 +1079,7 @@ async function boot() {
   } catch (e) {
     if (e.message === 'nokey') return showUnlock(false);
     if (e.message === 'badkey') { store.set('key', null); return showUnlock(true); }
-    $view.innerHTML = '<p class="empty">Could not load recipes.</p>';
+    $view.innerHTML = '<div class="page"><p class="empty">Could not load recipes.</p></div>';
     return;
   }
   document.body.classList.remove('locked-app');

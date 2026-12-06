@@ -1,0 +1,54 @@
+# Handover for Claude — UI Redesign (2026-12-06)
+
+Summary of the PWA UI upgrade shipped to `main` so future sessions know what changed and what stayed untouched.
+
+## What was NOT changed
+- **Vault & recipes (`vault/`):** Completely untouched. No passphrase was read or rotated, and `vault/meta.json`, `vault/recipes.bin`, and `vault/i/*.bin` are unchanged.
+- **Build & import tooling (`tools/`):** Untouched. `sw.js` still uses the exact `const VERSION = '...';` and `const IMAGES = [...];` format expected by `tools/build.py`.
+- **Firebase sync (`sync.js` & Firestore schema):** `sync.js` is untouched, and the `shared/home` Firestore document shape (`week`, `picks`, `locks`, `checks`, `history`, `pickSize`) is unchanged.
+- **Core recipe/shopping math:** Quantity scaling, metric conversions, inline `{iN}` step token rendering, shopping list aggregation, WhatsApp plain-text sharing, Wake Lock, audio/vibration timer alarm, and SW auto-reload deferral while timers run are all preserved.
+
+## Files modified
+1. **`index.html`**
+   - Removed the old sticky `.topbar` (`#back`, `#title`, `#awake`). Main screens now render per-screen editorial `.masthead` headers, and `#awake` lives inside the Recipe View's floating glass overlay bar (`.r-floatbar`).
+   - Added `#floatTimer` (`.float-timer`) for the persistent floating live timer bar.
+   - Wrapped `<nav class="tabs">` in `.dock-wrap` for the floating frosted-glass capsule bottom dock (labels shortened to `Pick`, `Week`, `Shop`, `All`).
+   - Updated `<meta name="theme-color">` to `#f7f4ee` (light) and `#131312` (dark).
+
+2. **`manifest.json`**
+   - Updated `background_color` and `theme_color` from `#fbf8f4` to `#f7f4ee` to match the Botanical Olive light canvas.
+
+3. **`styles.css`**
+   - Switched palette from orange/cream to **Botanical Olive**:
+     - Light: `--bg: #f7f4ee`, `--surface: #ffffff`, `--surface-2: #ede8df`, `--accent: #2c5545`, `--accent-soft: #e4efe9`, `--ok: #2c6e49`.
+     - Dark: `--bg: #131312`, `--surface: #1e1d1b`, `--surface-2: #2a2825`, `--accent: #6db395`, `--ok: #65c290`.
+   - Added `--font-editorial` (`Georgia, "Iowan Old Style", ...`) for mastheads, card titles, recipe titles, and section headings; sans-serif + `tabular-nums` for UI/quantities/timers.
+   - Full-bleed `4:5` photographic `.tile` cards with bottom gradient scrim, frosted glass badges, and `.tile.wide` (`grid-column: 1 / -1; aspect-ratio: 16 / 10`) for odd-count spotlight picks.
+   - Recipe cooking view styles (`.recipe-shell`, `.r-hero`, `.r-banner`, `.r-stats`, `.r-tiles`, `.r-sheet`, `.r-seg`, prep-checkable `.ings`, active `.step.active` highlight, tinted pill inline amounts `.step .tx b`, `.float-timer`).
+   - Refreshed `.week-card` + `.bag-pill` toggle, `.meal-chip` with circular dish thumbnails, `.prog-track`/`.prog-fill` progress bars, floating `.tabs` glass dock, `.sheet` bottom sheet, and `.unlock` card.
+
+4. **`app.js`**
+   - **Custom pick count:** Replaced the 5/10 toggle with a `− N +` stepper (`1` to `min(20, RECIPES.length)`), changing `DEFAULT_PICK_SIZE` from `5` to `6`. Still reads/writes `pickSize` in `localStorage` and syncs via `sync.replace({ pickSize })`.
+   - **Smart odd-count Picker grid:** When `picks.length > 1 && picks.length % 2 === 1`, the first tile gets `.wide` (`16:10` spotlight) so there is never an orphan grid slot.
+   - **Adaptive dish tint (`sampleDishTint` / `applyTint`):** Samples the lower half of each decrypted `blob:` hero image on a `24×24` offscreen `<canvas>`, clamps luminance into a rich dark velvet tone for guaranteed white-text contrast, caches per recipe ID in `TINT_CACHE`, and sets `--tint-r/g/b`, `--tint-base`, and `--tint-deep` on `#recipeShell` (fallback `#2c483a` / `#1c2f26`).
+   - **Recipe View upgrades:**
+     - Floating frosted Back (`#rBack`) & Wake Lock (`#awake`) buttons over the hero.
+     - 3-column metadata strip + 3 frosted quick-action tiles (`Cook mode`, `Add week`/`In week`, quick `Servings` cycle `[2, 3, 4, 6, 1]`).
+     - Segmented `All | Ingredients | Method` view switcher (`recipeSection`, in-memory).
+     - Tap-to-tick prep ingredients persisted per-phone under `rx.prep.<id>` (alongside `rx.done.<id>`).
+     - Cooking progress bar + `"Up next"` active highlight on the first uncompleted step.
+     - Optional `Open original recipe ↗` link inside `Notes` when `r.source.url` is present.
+     - Persistent floating live timer bar (`updateFloatTimer`) showing the soonest-finishing active timer across scrolls/tabs without rebuilding DOM on every 250ms tick.
+   - **This week & Shopping:**
+     - `This week` shows total meals/portions/on-list summary and replaces the plain checkbox with a `.bag-pill` toggle (`week.setSkip` unchanged).
+     - `Shopping` adds a live ticked progress badge + bar and circular dish thumbnails inside each meal toggle chip.
+   - **All recipes:** Added a quick clear (`#qClr`) button inside the search input.
+   - **Routing:** Replaced `setHeader()` with `setTab(tab, inRecipe)`, which toggles `body.in-recipe` (hiding the floating dock and adjusting toast/timer bottom offsets).
+
+5. **`sw.js`**
+   - Bumped `VERSION` to `'v20261206-182000'` so phones immediately fetch the updated shell while reusing cached `vault/i/*.bin` images.
+
+## Things to keep in mind for future edits
+- `tools/build.py` will naturally overwrite `VERSION` and `IMAGES` in `sw.js` on the next PC build — no special handling needed.
+- New per-phone `localStorage` key: `rx.prep.<recipeId>` (array of ingredient IDs). Not synced to Firestore.
+- Because `.topbar` was removed, `#awake` only exists in the DOM while `#/r/<id>` is mounted; `wake.show()` null-checks `document.getElementById('awake')` and is called after every recipe redraw.

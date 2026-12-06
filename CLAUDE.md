@@ -176,32 +176,33 @@ Before any bulk run, process only the pilot cards in inbox/ (a handful across di
 
 ## App
 
-Plain HTML/CSS/JS with no framework and no build step beyond `tools/build.py`, which writes `data/recipes.json`. It must be mobile-first, work fully offline, and look clean and simple.
+Plain HTML/CSS/JS with no framework and no build step beyond `tools/build.py`, which writes `data/recipes.json`. Mobile-first, fully offline, Botanical Olive editorial theme (light `#f7f4ee` / `#2c5545`, dark `#131312` / `#6db395`, Georgia/system serif display headings, floating frosted-glass capsule dock). See `HANDOVER.md` for full UI redesign notes from 2026-12-06.
 
-- **Picker (home):** shows 5 or 10 random recipe tiles (toggle), each with a photo and title.
-  - Tap the lock on a tile to keep it, and Reroll to replace the unlocked ones.
-  - Tap a tile to add it to "This week" and set its servings.
+- **Picker (home):** shows a custom number of random full-bleed `4:5` photo tiles (stepper in masthead, 1–20, default **6**). Odd counts (>1) automatically promote the 1st tile to a full-width `16:10` spotlight card so there is no orphan slot.
+  - Tap the frosted lock on a tile to keep it, and Reroll to replace the unlocked ones.
+  - Tap a tile to open the bottom sheet, add it to "This week", and set its servings.
   - Weight the random draw towards recipes not picked recently. Keep the pick history (shared between phones, see Sync), since the main goal is surfacing forgotten favourites.
-- **This week:** the chosen meals with their servings, and a "Shopping list" button. Each meal has an "On shopping list" tick. Untick it (food already in, leftovers) to keep the meal in the week but leave its ingredients off the list. The Shopping list starts with a chip per meal that toggles the same setting; left-off meals are struck through.
+- **This week:** elevated meal cards with thumbnails, inline serving steppers, and a tactile shopping-bag toggle (`In list` / `Skipped`) to leave a meal's ingredients off the shopping list while keeping the meal in the week, plus an "Open shopping list" button.
 - **Shopping list:** combines all chosen meals.
+  - Starts with a ticked-item progress badge/bar and photo-badged meal chips that toggle each meal on/off the list (left-off meals are struck through).
   - Merge items by canonical `name`, converting g↔kg and ml↔l. Keep counts separate from weights.
   - Group by category in supermarket order.
   - Leave staples out. Put cupboard items in a separate "Check the cupboard" section.
   - Make each item a tickable checkbox; ticks are shared between phones.
   - Add a Share button using the Web Share API with plain text, so it works on WhatsApp.
-- **All recipes:** a searchable grid with a filter by brand or tag.
-- **Recipe view:** hero image, servings stepper, ingredients, then steps with inline scaled amounts.
-  - The screen stays awake while it's open, using the Wake Lock API. Re-acquire the lock on `visibilitychange` and show a small indicator.
+- **All recipes:** a searchable full-bleed photo grid (with clear button) and brand/tag filter chips.
+- **Recipe view:** full-bleed hero image with floating frosted Back button and Wake Lock (`Screen on`) pill, dissolving into an adaptive dish-sampled dark backdrop (`sampleDishTint` via local `<canvas>`), hairline stats strip, and 3 frosted quick-action tiles (`Cook mode`, `Add week`/`In week`, `Servings`). Below sits a rounded cooking sheet with an `All | Ingredients | Method` switcher, servings stepper, tap-to-tick prep ingredients, progress bar, active "Up next" step highlight, pill-highlighted inline scaled amounts, and timers that also dock into a persistent floating live timer bar (`#floatTimer`) across scrolls and tabs.
+  - The screen stays awake while it's open, using the Wake Lock API. Re-acquire the lock on `visibilitychange` and show the floating indicator.
   - Tap a step to mark it done, and tap a timer to start it.
-- **PWA:** add `manifest.json` and a service worker that caches the app, the data and the images, so the whole app works offline after the first load. Make it installable to the Android home screen. Bump the cache version on every deploy.
+- **PWA:** `manifest.json` and `sw.js` cache the app, the data and the images, so the whole app works offline after the first load. Installable to the Android home screen. Bump `VERSION` in `sw.js` on every deploy.
   - The app checks for a new version on open, whenever it comes back to the front, and every 30 minutes. When one installs, the page reloads into it, but not while a cooking timer is running. The install fetches app files past the HTTP cache and reuses already-cached images.
 
 ## Sync
 
 Both phones share one Firestore document (`shared/home`) in the Firebase project `recipes-6a608` (Spark free plan, europe-west2). `sync.js` holds the Firebase config and talks to Firestore; `app.js` keeps localStorage as its working copy and pushes each change through `sync.merge()`/`sync.replace()`.
 
-- **Shared:** `week` (`{id: {servings, t, skip?}}`, ordered by `t`; `skip: true` = left off the shopping list), `picks`, `locks` (`{id: true}`), `checks` (`{key: true}`), `history` (`{id: ms}`), `pickSize`.
-- **Per phone:** the vault key, default servings, per-recipe servings (`rs.*`) and ticked steps (`done.*`).
+- **Shared:** `week` (`{id: {servings, t, skip?}}`, ordered by `t`; `skip: true` = left off the shopping list), `picks`, `locks` (`{id: true}`), `checks` (`{key: true}`), `history` (`{id: ms}`), `pickSize` (number 1–20, default 6).
+- **Per phone:** the vault key, default servings, per-recipe servings (`rs.*`), ticked steps (`done.*`), and prep-ticked ingredients (`prep.*`).
 - **Merging:** item-level. Locks, ticks, week items and history merge key by key; `picks` and whole-field clears replace the field. The last write to the same item wins.
 - **Sign-in:** Google, once per phone (popup, redirect fallback). Signing in is optional; signed out, the app works locally as before.
 - **First sign-in:** if the shared doc doesn't exist yet the phone uploads its local state; otherwise the shared state replaces the phone's, except that newer local pick history is merged in. The phone waits for the server before deciding, so an empty offline cache can't overwrite the shared state.
