@@ -46,10 +46,11 @@ Summary of the PWA UI upgrade shipped to `main` so future sessions know what cha
    - **Routing:** Replaced `setHeader()` with `setTab(tab, inRecipe)`, which toggles `body.in-recipe` (hiding the floating dock and adjusting toast/timer bottom offsets).
 
 5. **`sw.js`**
-   - Bumped `VERSION` to `'v20261206-192000'` so phones fetch the updated shell and new Botanical Olive icons immediately.
+   - Bumped `VERSION` to `'v20261207-101500'` so phones fetch the updated shell and new Botanical Olive icons immediately.
    - Changed `install` image precaching from an unbounded `Promise.all` to **batches of 8** with per-image error handling so a single flaky mobile fetch can never abort an app shell update (any missed image falls back to runtime cache-first).
 
-6. **Performance, reliability & UX polish (2026-12-06)**
+6. **Performance, reliability & UX polish (2026-12-06 / 2026-12-07)**
+   - **Picker filters (`app.js`, `styles.css`):** Added multi-select horizontal filter chips (`PICK_FILTERS`: `Pasta`, `Rice`, `Potato`, `Noodles`, `Wraps & Bread`, `≤ 30 min`, `Curry`, `Chicken`, `Beef`, `Pork`, `Fish`, `Veggie`) matching across cached `recipeHay(r)` (`title`, `subtitle`, `tags`, `ingredients`). Filter state is local per phone (`pickFilters`), preserves locked meals when switching filters or rerolling, prioritizes unseen matching dishes on reroll, and hides any chip with 0 matches in the vault.
    - **Lazy on-demand image decryption (`app.js`):** `loadVault()` now keeps `VAULT_KEY` (`CryptoKey`) in memory and stores each recipe's encrypted path on `r._encImage` instead of decrypting all ~151 images at boot. Visible cards decrypt immediately (`data-eager="1"`) via `resolveImage()` / `hydrateImages()`, and `All` tiles decrypt via `IntersectionObserver` (`rootMargin: '280px 0px'`).
    - **Auto-sinking Shopping items (`app.js`, `styles.css`):** Ticked items briefly confirm in place (220ms) then sink into a collapsible `<details class="basket-done">` (`In basket (N)`) at the bottom so remaining aisle items stay at the top (finished aisles hide automatically; `"✓ Everything's in the basket"` appears when all items are ticked).
    - **Botanical Olive app icons (`tools/make_icons.py`, `icons/*.png`):** Updated icon colors to `#2c5545` / `#f7f4ee` and regenerated `icon-192.png`, `icon-512.png`, and `icon-maskable-512.png`.

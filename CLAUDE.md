@@ -179,6 +179,7 @@ Before any bulk run, process only the pilot cards in inbox/ (a handful across di
 Plain HTML/CSS/JS with no framework and no build step beyond `tools/build.py`, which writes `data/recipes.json`. Mobile-first, fully offline, Botanical Olive editorial theme locked to Light Mode (`#f7f4ee` / `#2c5545`, `color-scheme: light`, Georgia/system serif display headings, floating frosted-glass capsule dock). See `HANDOVER.md` for full UI redesign notes from 2026-12-06.
 
 - **Picker (home):** shows a custom number of random full-bleed `4:5` photo tiles (stepper in masthead, 1–20, default **6**). Odd counts (>1) automatically promote the 1st tile to a full-width `16:10` spotlight card so there is no orphan slot.
+  - Multi-select filter strip (`Pasta`, `Rice`, `Potato`, `Noodles`, `Wraps & Bread`, `≤ 30 min`, `Curry`, `Chicken`, `Beef`, `Pork`, `Fish`, `Veggie`) matches across `tags`, `title`, `subtitle`, and `ingredients` (hiding any chip with 0 recipes). Toggling filters or hitting Reroll keeps locked meals intact while filling unlocked slots from the matching pool.
   - Tap the frosted lock on a tile to keep it, and Reroll to replace the unlocked ones.
   - Tap a tile to open the bottom sheet, add it to "This week", and set its servings.
   - Weight the random draw towards recipes not picked recently. Keep the pick history (shared between phones, see Sync), since the main goal is surfacing forgotten favourites.

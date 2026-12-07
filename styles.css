@@ -343,6 +343,15 @@ body.locked-app .dock-wrap { display: none; }
 
 .chips { display: flex; gap: 8px; overflow-x: auto; padding: 2px 16px 14px; margin: 0 -16px; scrollbar-width: none; }
 .chips::-webkit-scrollbar { display: none; }
+.chips.pick-chips { margin-top: -4px; padding-bottom: 12px; }
+.pick-filter-meta {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  margin: -2px 4px 12px; font-size: 12.5px; font-weight: 500; color: var(--muted);
+}
+.pick-filter-meta button {
+  border: 0; background: none; padding: 2px 4px;
+  color: var(--accent); font-size: 12.5px; font-weight: 700;
+}
 .chip {
   flex: none; border: 1px solid var(--line); background: var(--surface);
   border-radius: 999px; padding: 0 15px; height: 36px;

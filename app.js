@@ -325,6 +325,36 @@ function updateBadge() {
 }
 
 /* ---------- picker ---------- */
+function recipeHay(r) {
+  if (!r._hay) {
+    r._hay = [r.title, r.subtitle || '', ...(r.tags || []), ...r.ingredients.map(i => (i.name || '') + ' ' + (i.display || ''))].join(' ').toLowerCase();
+  }
+  return r._hay;
+}
+const PICK_FILTERS = [
+  { id: 'pasta', label: 'Pasta', test: r => /\b(pasta|spaghetti|penne|rigatoni|fusilli|tagliatelle|linguine|macaroni|orzo|farfalle|conchiglie|gnocchi|lasagne|ravioli|tortellini|fettuccine|pappardelle|orecchiette)\b/.test(recipeHay(r)) },
+  { id: 'rice', label: 'Rice', test: r => /\b(rice|risotto|basmati|jasmine|pilau|paella|biryani|arborio)\b/.test(recipeHay(r)) },
+  { id: 'potato', label: 'Potato', test: r => /\b(potato|potatoes|mash|wedges|chips|fries|hash brown|sweet potato)\b/.test(recipeHay(r)) },
+  { id: 'noodles', label: 'Noodles', test: r => /\b(noodle|noodles|udon|ramen|soba|chow mein|pad thai|vermicelli)\b/.test(recipeHay(r)) },
+  { id: 'wraps', label: 'Wraps & Bread', test: r => /\b(tortilla|wrap|wraps|taco|tacos|flatbread|naan|pitta|pita|ciabatta|brioche|bun|buns|baguette|burger|quesadilla|fajita|burrito|bao)\b/.test(recipeHay(r)) },
+  { id: 'quick', label: '≤ 30 min', test: r => !!(r.time_minutes && r.time_minutes <= 30) },
+  { id: 'curry', label: 'Curry', test: r => /\b(curry|tikka|korma|masala|katsu|rendang|bhuna|jalfrezi|madras|dhal|dal)\b/.test(recipeHay(r)) },
+  { id: 'chicken', label: 'Chicken', test: r => /\bchicken\b/.test(recipeHay(r)) },
+  { id: 'beef', label: 'Beef', test: r => /\b(beef|steak|sirloin|brisket|bavette)\b/.test(recipeHay(r)) },
+  { id: 'pork', label: 'Pork', test: r => /\b(pork|bacon|chorizo|sausage|gammon|pancetta|ham)\b/.test(recipeHay(r)) },
+  { id: 'fish', label: 'Fish', test: r => /\b(salmon|cod|haddock|basa|prawn|prawns|shrimp|tuna|sea bass|mackerel|trout|fish|hake|pollock)\b/.test(recipeHay(r)) },
+  { id: 'veggie', label: 'Veggie', test: r => (r.tags || []).some(t => /^(veggie|vegetarian|vegan|meat-free)$/.test(t)) || (!r.ingredients.some(i => i.category === 'meat-fish') && !/\b(chicken|beef|pork|lamb|duck|turkey|bacon|chorizo|sausage|ham|salmon|cod|prawn|fish|tuna|steak)\b/.test(recipeHay(r))) },
+];
+const PICK_FILTER_BY_ID = Object.fromEntries(PICK_FILTERS.map(f => [f.id, f]));
+let pickFilters = [];
+let pickChipsScroll = 0;
+
+function matchesPickFilters(r) {
+  return !pickFilters.length || pickFilters.every(fid => PICK_FILTER_BY_ID[fid] && PICK_FILTER_BY_ID[fid].test(r));
+}
+function filteredRecipes() {
+  return pickFilters.length ? RECIPES.filter(matchesPickFilters) : RECIPES;
+}
 function maxPickSize() { return Math.max(1, Math.min(MAX_PICK_SIZE, RECIPES.length || MAX_PICK_SIZE)); }
 function weightFor(id, history, now) {
   const last = history[id];
@@ -333,9 +363,11 @@ function weightFor(id, history, now) {
   if (days < 7) return 1;
   return Math.min(100, 5 + days * 1.2);
 }
-function draw(n, keep) {
+function draw(n, keep, source) {
+  if (n <= 0) return [];
   const history = store.get('history', {}), now = Date.now();
-  const pool = RECIPES.filter(r => !keep.includes(r.id)).map(r => ({ id: r.id, w: weightFor(r.id, history, now) }));
+  const list = source || filteredRecipes();
+  const pool = list.filter(r => !keep.includes(r.id)).map(r => ({ id: r.id, w: weightFor(r.id, history, now) }));
   const out = [];
   while (out.length < n && pool.length) {
     const total = pool.reduce((s, p) => s + p.w, 0);
@@ -349,28 +381,32 @@ function currentPicks() {
   const cap = maxPickSize();
   const rawSize = parseInt(store.get('pickSize', DEFAULT_PICK_SIZE), 10) || DEFAULT_PICK_SIZE;
   const size = Math.min(cap, Math.max(1, rawSize));
+  const pool = filteredRecipes();
   let picks = store.get('picks', []).filter(id => BY_ID[id]);
   const locks = store.get('locks', []).filter(id => picks.includes(id));
-  const target = Math.min(size, RECIPES.length);
+  const availUnlocked = pool.filter(r => !locks.includes(r.id)).length;
+  const target = locks.length + Math.min(Math.max(0, size - locks.length), availUnlocked);
   if (picks.length !== target) {
     picks = picks.filter(id => locks.includes(id)).concat(picks.filter(id => !locks.includes(id)));
     if (picks.length > target) picks = picks.slice(0, Math.max(target, locks.length));
-    else picks = picks.concat(draw(target - picks.length, picks));
+    else picks = picks.concat(draw(target - picks.length, picks, pool));
     store.set('picks', picks);
     sync.replace({ picks }, true);
   }
-  return { picks, locks, size };
+  return { picks, locks, size, pool };
 }
-function reroll() {
-  const { picks, locks } = currentPicks();
-  const fresh = draw(picks.length - locks.length, picks); // exclude everything currently shown
-  const pool = fresh.length < picks.length - locks.length ? draw(picks.length - locks.length, locks) : fresh;
-  let k = 0;
-  const next = picks.map(id => locks.includes(id) ? id : pool[k++]).filter(Boolean);
+function reroll(scrollTop = true) {
+  const { picks, locks, size, pool } = currentPicks();
+  const need = Math.max(0, Math.max(size, locks.length) - locks.length);
+  const fresh = draw(need, picks, pool); // prioritize recipes not currently shown
+  const extra = fresh.length < need ? draw(need - fresh.length, locks.concat(fresh), pool) : [];
+  const drawn = fresh.concat(extra);
+  const kept = picks.filter(id => locks.includes(id));
+  const next = kept.concat(drawn);
   store.set('picks', next);
   sync.replace({ picks: next });
   renderPick();
-  window.scrollTo(0, 0);
+  if (scrollTop) window.scrollTo(0, 0);
 }
 
 function tile(r, opts = {}) {
@@ -397,12 +433,16 @@ function tile(r, opts = {}) {
 function renderPick() {
   setTab('pick');
   if (!RECIPES.length) { $view.innerHTML = '<div class="page"><p class="empty">No recipes yet.</p></div>'; return; }
-  const { picks, locks, size } = currentPicks();
+  const { picks, locks, size, pool } = currentPicks();
   const cap = maxPickSize();
   const minSize = Math.max(1, locks.length);
   const shownCount = Math.max(size, minSize);
   const odd = picks.length > 1 && picks.length % 2 === 1;
   const single = picks.length === 1;
+  const availFilters = PICK_FILTERS.filter(f => RECIPES.some(r => f.test(r)));
+  const activeLabels = pickFilters.map(fid => PICK_FILTER_BY_ID[fid] && PICK_FILTER_BY_ID[fid].label).filter(Boolean);
+  const rerollLabel = locks.length ? 'Reroll unlocked' : (activeLabels.length === 1 ? 'Reroll ' + activeLabels[0] : (activeLabels.length > 1 ? 'Reroll matching' : 'Reroll'));
+
   $view.innerHTML = `<div class="page">
     <div class="masthead">
       <div>
@@ -418,10 +458,26 @@ function renderPick() {
         </div>
       </div>
     </div>
+    ${availFilters.length ? `<div class="chips pick-chips" id="pickChips" role="group" aria-label="Filter random picks">
+      <button class="chip${!pickFilters.length ? ' on' : ''}" data-pf="" aria-pressed="${!pickFilters.length}">All</button>
+      ${availFilters.map(f => `<button class="chip${pickFilters.includes(f.id) ? ' on' : ''}" data-pf="${f.id}" aria-pressed="${pickFilters.includes(f.id)}">${esc(f.label)}</button>`).join('')}
+    </div>` : ''}
+    ${pickFilters.length ? `<div class="pick-filter-meta">
+      <span>${pool.length} ${pool.length === 1 ? 'recipe matches' : 'recipes match'} ${esc(activeLabels.join(' + '))}</span>
+      <button id="clearPickFilters">Clear</button>
+    </div>` : ''}
     ${syncBar()}
-    <div class="grid${single ? ' one' : ''}">${picks.map((id, i) => tile(BY_ID[id], { lockable: true, locked: locks.includes(id), wide: odd && i === 0, eager: true })).join('')}</div>
-    <div class="reroll-bar"><button class="btn" id="reroll">${icon.dice} Reroll${locks.length ? ' unlocked' : ''}</button></div>
+    ${picks.length
+      ? `<div class="grid${single ? ' one' : ''}">${picks.map((id, i) => tile(BY_ID[id], { lockable: true, locked: locks.includes(id), wide: odd && i === 0, eager: true })).join('')}</div>
+         <div class="reroll-bar"><button class="btn" id="reroll">${icon.dice} ${esc(rerollLabel)}</button></div>`
+      : `<div class="empty">No recipes match ${esc(activeLabels.join(' + '))}.<br><button class="btn" id="emptyClearFilters">Show all recipes</button></div>`}
   </div>`;
+
+  const chipsEl = $view.querySelector('#pickChips');
+  if (chipsEl) {
+    chipsEl.scrollLeft = pickChipsScroll;
+    chipsEl.addEventListener('scroll', () => { pickChipsScroll = chipsEl.scrollLeft; }, { passive: true });
+  }
   const setSize = n => {
     const next = Math.min(cap, Math.max(minSize, n));
     store.set('pickSize', next);
@@ -430,7 +486,27 @@ function renderPick() {
   };
   $view.querySelector('#pickMinus').onclick = () => setSize(shownCount - 1);
   $view.querySelector('#pickPlus').onclick = () => setSize(shownCount + 1);
-  $view.querySelector('#reroll').onclick = reroll;
+  const rr = $view.querySelector('#reroll');
+  if (rr) rr.onclick = () => reroll(true);
+
+  const applyFilters = nextFilters => {
+    if (chipsEl) pickChipsScroll = chipsEl.scrollLeft;
+    pickFilters = nextFilters;
+    reroll(false);
+  };
+  $view.querySelectorAll('[data-pf]').forEach(b => b.onclick = () => {
+    const fid = b.dataset.pf;
+    if (!fid) {
+      if (!pickFilters.length) return;
+      applyFilters([]);
+      return;
+    }
+    const next = pickFilters.includes(fid) ? pickFilters.filter(x => x !== fid) : pickFilters.concat(fid);
+    applyFilters(next);
+  });
+  const cf = $view.querySelector('#clearPickFilters') || $view.querySelector('#emptyClearFilters');
+  if (cf) cf.onclick = () => applyFilters([]);
+
   $view.querySelectorAll('[data-lock]').forEach(b => b.onclick = e => {
     e.stopPropagation();
     const id = b.dataset.lock;
