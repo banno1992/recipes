@@ -179,20 +179,21 @@ Before any bulk run, process only the pilot cards in inbox/ (a handful across di
 Plain HTML/CSS/JS with no framework and no build step beyond `tools/build.py`, which writes `data/recipes.json`. Mobile-first, fully offline, Botanical Olive editorial theme locked to Light Mode (`#f7f4ee` / `#2c5545`, `color-scheme: light`, Georgia/system serif display headings, floating frosted-glass capsule dock). See `HANDOVER.md` for full UI redesign notes from 2026-12-06.
 
 - **Picker (home):** shows a custom number of random full-bleed `4:5` photo tiles (stepper in masthead, 1–20, default **6**). Odd counts (>1) automatically promote the 1st tile to a full-width `16:10` spotlight card so there is no orphan slot.
-  - Multi-select filter strip (`Pasta`, `Rice`, `Potato`, `Noodles`, `Wraps & Bread`, `≤ 30 min`, `Curry`, `Chicken`, `Beef`, `Pork`, `Fish`, `Veggie`) matches across `tags`, `title`, `subtitle`, and `ingredients` (hiding any chip with 0 recipes). Toggling filters or hitting Reroll keeps locked meals intact while filling unlocked slots from the matching pool.
+  - Multi-select filter strip (`★ Favourites`, `Pasta`, `Rice`, `Potato`, `Noodles`, `Wraps & Bread`, `≤ 30 min`, `Curry`, `Chicken`, `Beef`, `Pork`, `Fish`, `Veggie`) matches across `tags`, `title`, `subtitle`, and `ingredients` (hiding any chip with 0 recipes). Toggling filters or hitting Reroll keeps locked meals intact while filling unlocked slots from the matching pool.
+  - Shows a subtle "last picked" cue (`5 wks ago`, `Not tried yet`) on tiles and a golden star badge on favourited dishes.
   - Tap the frosted lock on a tile to keep it, and Reroll to replace the unlocked ones.
-  - Tap a tile to open the bottom sheet, add it to "This week", and set its servings.
+  - Tap a tile to open the bottom sheet, star/unstar it, add it to "This week", and set its servings.
   - Weight the random draw towards recipes not picked recently. Keep the pick history (shared between phones, see Sync), since the main goal is surfacing forgotten favourites.
-- **This week:** elevated meal cards with thumbnails, inline serving steppers, and a tactile shopping-bag toggle (`In list` / `Skipped`) to leave a meal's ingredients off the shopping list while keeping the meal in the week, plus an "Open shopping list" button.
-- **Shopping list:** combines all chosen meals.
+- **This week:** elevated meal cards with thumbnails, inline serving steppers, and a tactile shopping-bag toggle (`In list` / `Skipped`) to leave a meal's ingredients off the shopping list while keeping the meal in the week, plus an **"Add your own meal"** form for ad-hoc meals not in the vault (with optional comma-separated shopping items that auto-add to `Extras`), an "Open shopping list" button, and a subtle Sync/Offline/Build version status footer with manual "Check for update".
+- **Shopping list:** combines all chosen meals plus custom non-recipe **Extras** (`+ Add item` bar at the top; works even with 0 meals planned).
   - Starts with a ticked-item progress badge/bar and photo-badged meal chips that toggle each meal on/off the list (left-off meals are struck through).
   - Merge items by canonical `name`, converting g↔kg and ml↔l. Keep counts separate from weights.
-  - Group by category in supermarket order.
+  - Group by category in supermarket order (`Extras` at top, then aisles).
   - Leave staples out. Put cupboard items in a separate "Check the cupboard" section.
   - Make each item a tickable checkbox; ticks are shared between phones. Ticked items automatically sink into a collapsible "In basket (N)" section at the bottom so remaining aisle items stay at the top.
   - Add a Share button using the Web Share API with plain text, so it works on WhatsApp.
-- **All recipes:** a searchable full-bleed photo grid (with clear button) and brand/tag filter chips.
-- **Recipe view:** full-bleed hero image with floating frosted Back button and Wake Lock (`Screen on`) pill, dissolving into an adaptive dish-sampled dark backdrop (`sampleDishTint` via local `<canvas>`), hairline stats strip, and 3 frosted quick-action tiles (`Cook mode`, `Add week`/`In week`, `Servings`). Below sits a rounded cooking sheet with an `All | Ingredients | Method` switcher, servings stepper, tap-to-tick prep ingredients, progress bar, active "Up next" step highlight, pill-highlighted inline scaled amounts, and timers that also dock into a persistent floating live timer bar (`#floatTimer`) across scrolls and tabs.
+- **All recipes:** a searchable full-bleed photo grid (with clear button) and `★ Favourites`/brand/tag filter chips.
+- **Recipe view:** full-bleed hero image with floating frosted Back button, Wake Lock (`Screen on`) pill, and Favourite (`★`) toggle, dissolving into an adaptive dish-sampled dark backdrop (`sampleDishTint` via local `<canvas>`), hairline stats strip, and 3 frosted quick-action tiles (`Cook mode`, `Add week`/`In week`, `Servings`). Below sits a rounded cooking sheet with an `All | Ingredients | Method` switcher, servings stepper, tap-to-tick prep ingredients, progress bar, active "Up next" step highlight, pill-highlighted inline scaled amounts, and timers that also dock into a persistent floating live timer bar (`#floatTimer`) across scrolls and tabs.
   - The screen stays awake while it's open, using the Wake Lock API. Re-acquire the lock on `visibilitychange` and show the floating indicator.
   - Tap a step to mark it done, and tap a timer to start it.
 - **PWA:** `manifest.json` and `sw.js` cache the app, the data and the images, so the whole app works offline after the first load. Installable to the Android home screen. Bump `VERSION` in `sw.js` on every deploy.
@@ -202,7 +203,7 @@ Plain HTML/CSS/JS with no framework and no build step beyond `tools/build.py`, w
 
 Both phones share one Firestore document (`shared/home`) in the Firebase project `recipes-6a608` (Spark free plan, europe-west2). `sync.js` holds the Firebase config and talks to Firestore; `app.js` keeps localStorage as its working copy and pushes each change through `sync.merge()`/`sync.replace()`.
 
-- **Shared:** `week` (`{id: {servings, t, skip?}}`, ordered by `t`; `skip: true` = left off the shopping list), `picks`, `locks` (`{id: true}`), `checks` (`{key: true}`), `history` (`{id: ms}`), `pickSize` (number 1–20, default 6).
+- **Shared:** `week` (`{id: {servings, t, skip?}}`, ordered by `t`; `skip: true` = left off the shopping list), `customMeals` (`{id: {title, servings, t}}`), `extras` (`{id: {name, t}}`), `favs` (`{id: true}`), `picks`, `locks` (`{id: true}`), `checks` (`{key: true}`), `history` (`{id: ms}`), `pickSize` (number 1–20, default 6).
 - **Per phone:** the vault key, default servings, per-recipe servings (`rs.*`), ticked steps (`done.*`), and prep-ticked ingredients (`prep.*`).
 - **Merging:** item-level. Locks, ticks, week items and history merge key by key; `picks` and whole-field clears replace the field. The last write to the same item wins.
 - **Sign-in:** Google, once per phone (popup, redirect fallback). Signing in is optional; signed out, the app works locally as before.

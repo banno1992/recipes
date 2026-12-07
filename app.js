@@ -8,10 +8,15 @@ const store = {
 
 const DEFAULT_PICK_SIZE = 6;
 const MAX_PICK_SIZE = 20;
+const FALLBACK_VERSION = 'v20261207-105000';
+let LIVE_VERSION = FALLBACK_VERSION;
+let SW_REG = null;
 
 /* ---------- sync (see sync.js) ---------- */
-// Shared: week, picks, locks, checks, history, pickSize. Per phone: key, servings, rs.*, done.*, prep.*.
-// Firestore shape: week {id: {servings, t, skip?}} (skip: left off the shopping list), locks {id: true}, checks {key: true}, history {id: ms}, picks [ids], pickSize.
+// Shared: week, customMeals, extras, favs, picks, locks, checks, history, pickSize.
+// Per phone: key, servings, rs.*, done.*, prep.*.
+// Firestore shape: week {id: {servings, t, skip?}}, customMeals {id: {title, servings, t}}, extras {id: {name, t}},
+// favs {id: true}, locks {id: true}, checks {key: true}, history {id: ms}, picks [ids], pickSize.
 const sync = window.rxSync = {
   DEL: '__rx_delete__',
   status: 'loading', user: null, ready: false,
@@ -21,9 +26,15 @@ const sync = window.rxSync = {
   setStatus(s) { this.status = s; refresh(); },
   localState() {
     const week = {};
-    store.get('week', []).forEach((w, k) => { week[w.id] = { servings: w.servings, t: Date.now() + k, ...(w.skip ? { skip: true } : {}) }; });
+    store.get('week', []).forEach((w, k) => { week[w.id] = { servings: w.servings, t: w.t || (Date.now() + k), ...(w.skip ? { skip: true } : {}) }; });
+    const customMeals = {};
+    store.get('customMeals', []).forEach((m, k) => { customMeals[m.id] = { title: m.title, servings: m.servings || 2, t: m.t || (Date.now() + k) }; });
+    const extras = {};
+    store.get('extras', []).forEach((e, k) => { extras[e.id] = { name: e.name, t: e.t || (Date.now() + k) }; });
     return {
-      week, picks: store.get('picks', []), pickSize: store.get('pickSize', DEFAULT_PICK_SIZE),
+      week, customMeals, extras,
+      favs: Object.fromEntries(store.get('favs', []).map(id => [id, true])),
+      picks: store.get('picks', []), pickSize: store.get('pickSize', DEFAULT_PICK_SIZE),
       locks: Object.fromEntries(store.get('locks', []).map(id => [id, true])),
       checks: store.get('checks', {}), history: store.get('history', {}),
     };
@@ -37,6 +48,9 @@ const sync = window.rxSync = {
   apply(d) {
     const next = {
       week: Object.entries(d.week || {}).sort((a, b) => (a[1].t || 0) - (b[1].t || 0)).map(([id, v]) => ({ id, servings: v.servings, ...(v.t ? { t: v.t } : {}), ...(v.skip ? { skip: true } : {}) })),
+      customMeals: Object.entries(d.customMeals || {}).sort((a, b) => (a[1].t || 0) - (b[1].t || 0)).map(([id, v]) => ({ id, title: v.title, servings: v.servings || 2, t: v.t || 0 })),
+      extras: Object.entries(d.extras || {}).sort((a, b) => (a[1].t || 0) - (b[1].t || 0)).map(([id, v]) => ({ id, name: v.name, t: v.t || 0 })),
+      favs: Object.keys(d.favs || {}),
       picks: d.picks || [], locks: Object.keys(d.locks || {}), checks: d.checks || {}, history: d.history || {},
       pickSize: d.pickSize || store.get('pickSize', DEFAULT_PICK_SIZE),
     };
@@ -57,16 +71,49 @@ function refresh() {
   if (h === '/week') renderWeek(); else if (h === '/list') renderList(); else renderPick();
   scrollTo(0, y);
 }
+window.addEventListener('online', refresh);
+window.addEventListener('offline', refresh);
+
 function syncBar() {
   if (sync.status === 'out') return `<div class="syncbar"><span>Sign in to share picks and the list between phones.</span><button class="btn secondary" id="syncIn">Sign in with Google</button></div>`;
   if (sync.status === 'denied') return `<div class="syncbar"><span>${esc(sync.user ? sync.user.email : 'This account')} isn't allowed to sync yet.</span><button class="btn ghost" id="syncOut">Sign out</button></div>`;
   if (sync.status === 'error') return `<div class="syncbar"><span>Sync isn't working right now. Changes are saved on this phone.</span></div>`;
   return '';
 }
+function statusFooter() {
+  const online = navigator.onLine !== false;
+  let dot = '', label = 'Local only';
+  if (!online) { dot = 'warn'; label = 'Offline · saved on phone'; }
+  else if (sync.status === 'in' && sync.user) { dot = 'ok'; label = 'Synced · ' + sync.user.name; }
+  else if (sync.status === 'loading') { label = 'Connecting…'; }
+  else if (sync.status === 'error') { dot = 'warn'; label = 'Sync issue · local copy'; }
+  const signOutBtn = (sync.status === 'in' && sync.user) ? `<span>·</span><button class="linkish" id="syncOut">Sign out</button>` : '';
+  return `<div class="status-footer">
+    <div class="status-row">
+      <span class="status-pill"><span class="status-dot ${dot}"></span>${esc(label)}</span>
+      ${signOutBtn}
+    </div>
+    <div class="status-row">
+      <span class="status-ver">Build ${esc(LIVE_VERSION)}</span>
+      <span>·</span>
+      <button class="linkish" id="checkUpdate">Check for update</button>
+    </div>
+  </div>`;
+}
 function bindSyncBar() {
-  const i = $view.querySelector('#syncIn'), o = $view.querySelector('#syncOut');
+  const i = $view.querySelector('#syncIn'), o = $view.querySelector('#syncOut'), u = $view.querySelector('#checkUpdate');
   if (i) i.onclick = () => window.rxFire && window.rxFire.signIn();
   if (o) o.onclick = () => window.rxFire && window.rxFire.signOut();
+  if (u) u.onclick = async () => {
+    if (!SW_REG) { toast('Offline mode not active'); return; }
+    u.textContent = 'Checking…';
+    try {
+      await SW_REG.update();
+      if (SW_REG.installing || SW_REG.waiting) toast('Update downloading…');
+      else toast('Up to date');
+    } catch (e) { toast('Could not check'); }
+    u.textContent = 'Check for update';
+  };
 }
 
 let RECIPES = [];
@@ -76,6 +123,18 @@ const $floatTimer = document.getElementById('floatTimer');
 
 /* ---------- helpers ---------- */
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const uid = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+function fmtAgo(ms) {
+  if (!ms) return '';
+  const days = Math.floor((Date.now() - ms) / 864e5);
+  if (days <= 0) return 'Today';
+  if (days === 1) return 'Yesterday';
+  if (days < 7) return days + 'd ago';
+  const wks = Math.floor(days / 7);
+  if (wks < 5) return wks + (wks === 1 ? ' wk ago' : ' wks ago');
+  const mos = Math.floor(days / 30);
+  return mos + (mos === 1 ? ' mo ago' : ' mos ago');
+}
 const icon = {
   back: '<svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>',
   lock: '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
@@ -91,6 +150,8 @@ const icon = {
   users: '<svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
   search: '<svg class="s-ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>',
   key: '<svg viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3L20 3M17 6l3 3M14.5 8.5l2.5 2.5"/></svg>',
+  star: '<svg viewBox="0 0 24 24"><polygon points="12 2 15.1 8.3 22 9.3 17 14.1 18.2 21 12 17.8 5.8 21 7 14.1 2 9.3 8.9 8.3 12 2"/></svg>',
+  plate: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="4"/><path d="M3 7v10M21 7v10"/></svg>',
 };
 
 function toast(msg) {
@@ -312,14 +373,70 @@ const week = {
   onList() { return this.all().filter(w => !w.skip); },
   remove(id) { store.set('week', store.get('week', []).filter(x => x.id !== id)); sync.merge({ week: { [id]: sync.DEL } }); updateBadge(); },
   clear() {
-    store.set('week', []); store.set('checks', {}); store.set('picks', []); store.set('locks', []);
-    sync.replace({ week: {}, checks: {}, picks: [], locks: {} });
+    store.set('week', []); store.set('customMeals', []); store.set('extras', []);
+    store.set('checks', {}); store.set('picks', []); store.set('locks', []);
+    sync.replace({ week: {}, customMeals: {}, extras: {}, checks: {}, picks: [], locks: {} });
     updateBadge();
   },
 };
-function defaultServings(r) { return store.get('servings', 2) || r.servings.base; }
+const favs = {
+  all() { return store.get('favs', []); },
+  has(id) { return this.all().includes(id); },
+  toggle(id) {
+    let f = this.all();
+    const on = !f.includes(id);
+    f = on ? f.concat(id) : f.filter(x => x !== id);
+    store.set('favs', f);
+    sync.merge({ favs: { [id]: on ? true : sync.DEL } });
+    return on;
+  },
+};
+const customMeals = {
+  all() { return store.get('customMeals', []); },
+  add(title, servings) {
+    const id = uid('m'), t = Date.now(), s = servings || store.get('servings', 2) || 2;
+    const list = this.all().concat({ id, title, servings: s, t });
+    store.set('customMeals', list);
+    sync.merge({ customMeals: { [id]: { title, servings: s, t } } });
+    updateBadge();
+    return id;
+  },
+  setServings(id, servings) {
+    const list = this.all();
+    const ex = list.find(x => x.id === id);
+    if (!ex) return;
+    ex.servings = servings;
+    store.set('customMeals', list);
+    sync.merge({ customMeals: { [id]: { title: ex.title, servings, t: ex.t || Date.now() } } });
+  },
+  remove(id) {
+    store.set('customMeals', this.all().filter(x => x.id !== id));
+    sync.merge({ customMeals: { [id]: sync.DEL } });
+    updateBadge();
+  },
+};
+const extras = {
+  all() { return store.get('extras', []); },
+  add(name) {
+    const clean = name.trim();
+    if (!clean) return null;
+    const id = uid('e'), t = Date.now();
+    const list = this.all().concat({ id, name: clean, t });
+    store.set('extras', list);
+    sync.merge({ extras: { [id]: { name: clean, t } } });
+    return id;
+  },
+  remove(id) {
+    store.set('extras', this.all().filter(x => x.id !== id));
+    const c = store.get('checks', {});
+    const ck = 'extra|' + id;
+    if (c[ck]) { delete c[ck]; store.set('checks', c); sync.merge({ extras: { [id]: sync.DEL }, checks: { [ck]: sync.DEL } }); }
+    else sync.merge({ extras: { [id]: sync.DEL } });
+  },
+};
+function defaultServings(r) { return store.get('servings', 2) || (r && r.servings ? r.servings.base : 2); }
 function updateBadge() {
-  const n = week.all().length;
+  const n = week.all().length + customMeals.all().length;
   const b = document.getElementById('weekBadge');
   b.textContent = n; b.hidden = !n;
 }
@@ -332,6 +449,7 @@ function recipeHay(r) {
   return r._hay;
 }
 const PICK_FILTERS = [
+  { id: 'favs', label: '★ Favourites', test: r => favs.has(r.id) },
   { id: 'pasta', label: 'Pasta', test: r => /\b(pasta|spaghetti|penne|rigatoni|fusilli|tagliatelle|linguine|macaroni|orzo|farfalle|conchiglie|gnocchi|lasagne|ravioli|tortellini|fettuccine|pappardelle|orecchiette)\b/.test(recipeHay(r)) },
   { id: 'rice', label: 'Rice', test: r => /\b(rice|risotto|basmati|jasmine|pilau|paella|biryani|arborio)\b/.test(recipeHay(r)) },
   { id: 'potato', label: 'Potato', test: r => /\b(potato|potatoes|mash|wedges|chips|fries|hash brown|sweet potato)\b/.test(recipeHay(r)) },
@@ -411,10 +529,19 @@ function reroll(scrollTop = true) {
 
 function tile(r, opts = {}) {
   const inWeek = week.get(r.id);
-  const meta = [r.source && r.source.brand, inWeek && r.time_minutes ? r.time_minutes + ' min' : (opts.wide && r.subtitle ? r.subtitle : '')].filter(Boolean).join(' · ');
-  const topLeft = inWeek
+  const isFav = favs.has(r.id);
+  const history = opts.history || null;
+  const lastMs = history ? history[r.id] : 0;
+  const ago = opts.showAgo ? (lastMs ? fmtAgo(lastMs) : (opts.hasHistory ? 'Not tried yet' : '')) : '';
+  const meta = [
+    r.source && r.source.brand,
+    ago || (inWeek && r.time_minutes ? r.time_minutes + ' min' : (opts.wide && r.subtitle ? r.subtitle : '')),
+  ].filter(Boolean).join(' · ');
+  const badge = inWeek
     ? `<span class="tile-badge inweek">✓ ${inWeek.servings}p</span>`
-    : (r.time_minutes ? `<span class="tile-badge glass-pill">${r.time_minutes}m</span>` : '<span></span>');
+    : (r.time_minutes ? `<span class="tile-badge glass-pill">${r.time_minutes}m</span>` : '');
+  const favDot = isFav ? `<span class="tile-fav" aria-label="Favourite">${icon.star}</span>` : '';
+  const topLeft = (badge || favDot) ? `<div class="tile-left">${badge}${favDot}</div>` : '<span></span>';
   return `<div class="tile${opts.locked ? ' locked' : ''}${opts.wide ? ' wide' : ''}" data-open="${r.id}" role="button" tabindex="0">
     <div class="ph"><img ${imgAttrs(r, opts.eager)} alt=""></div>
     <div class="scrim"></div>
@@ -439,6 +566,8 @@ function renderPick() {
   const shownCount = Math.max(size, minSize);
   const odd = picks.length > 1 && picks.length % 2 === 1;
   const single = picks.length === 1;
+  const history = store.get('history', {});
+  const hasHistory = Object.keys(history).length > 0;
   const availFilters = PICK_FILTERS.filter(f => RECIPES.some(r => f.test(r)));
   const activeLabels = pickFilters.map(fid => PICK_FILTER_BY_ID[fid] && PICK_FILTER_BY_ID[fid].label).filter(Boolean);
   const rerollLabel = locks.length ? 'Reroll unlocked' : (activeLabels.length === 1 ? 'Reroll ' + activeLabels[0] : (activeLabels.length > 1 ? 'Reroll matching' : 'Reroll'));
@@ -468,7 +597,7 @@ function renderPick() {
     </div>` : ''}
     ${syncBar()}
     ${picks.length
-      ? `<div class="grid${single ? ' one' : ''}">${picks.map((id, i) => tile(BY_ID[id], { lockable: true, locked: locks.includes(id), wide: odd && i === 0, eager: true })).join('')}</div>
+      ? `<div class="grid${single ? ' one' : ''}">${picks.map((id, i) => tile(BY_ID[id], { lockable: true, locked: locks.includes(id), wide: odd && i === 0, eager: true, showAgo: true, history, hasHistory })).join('')}</div>
          <div class="reroll-bar"><button class="btn" id="reroll">${icon.dice} ${esc(rerollLabel)}</button></div>`
       : `<div class="empty">No recipes match ${esc(activeLabels.join(' + '))}.<br><button class="btn" id="emptyClearFilters">Show all recipes</button></div>`}
   </div>`;
@@ -537,9 +666,12 @@ function openSheet(id, onChange) {
   let s = existing ? existing.servings : defaultServings(r);
   const sheet = document.getElementById('sheet'), bd = document.getElementById('sheetBackdrop');
   const draw = () => {
+    const isFav = favs.has(id);
     sheet.innerHTML = `<div class="grab"></div>
       <div class="s-top"><img ${imgAttrs(r, true)} alt="">
-        <div><h3>${esc(r.title)}</h3><div class="sub">${esc(r.source.brand || '')}${r.time_minutes ? ' · ' + r.time_minutes + ' min' : ''}</div></div></div>
+        <div class="s-head"><h3>${esc(r.title)}</h3><div class="sub">${esc(r.source.brand || '')}${r.time_minutes ? ' · ' + r.time_minutes + ' min' : ''}</div></div>
+        <button class="s-fav${isFav ? ' on' : ''}" id="sFav" aria-label="${isFav ? 'Remove favourite' : 'Add favourite'}" aria-pressed="${isFav}">${icon.star}</button>
+      </div>
       <div class="serve-bar"><span class="lbl">Servings</span>${stepper(s)}</div>
       <div class="acts">
         <button class="btn block" id="sAdd">${existing ? 'Update this week' : 'Add to this week'}</button>
@@ -548,6 +680,12 @@ function openSheet(id, onChange) {
       </div>`;
     hydrateImages(sheet);
     bindStepper(sheet, v => { s = v; draw(); });
+    sheet.querySelector('#sFav').onclick = () => {
+      const on = favs.toggle(id);
+      toast(on ? 'Added to favourites' : 'Removed from favourites');
+      draw();
+      onChange && onChange();
+    };
     sheet.querySelector('#sAdd').onclick = () => { week.set(id, s); store.set('servings', s); close(); toast(existing ? 'Updated' : 'Added to this week'); onChange && onChange(); };
     const rm = sheet.querySelector('#sRemove');
     if (rm) rm.onclick = () => { week.remove(id); close(); toast('Removed'); onChange && onChange(); };
@@ -586,33 +724,111 @@ function bindStepper(root, cb, getV) {
 }
 
 /* ---------- this week ---------- */
+let showManualForm = false;
 function renderWeek() {
   setTab('week');
   const w = week.all();
-  const who = sync.status === 'in' && sync.user ? `<p class="synced">Shared · signed in as ${esc(sync.user.name)} · <button class="linkish" id="syncOut">Sign out</button></p>` : '';
-  if (!w.length) {
+  const cm = customMeals.all();
+  const totalMeals = w.length + cm.length;
+  let manualServings = store.get('servings', 2) || 2;
+
+  const manualFormHtml = showManualForm ? `<form class="manual-form" id="manualForm">
+    <h2 class="mf-title">Add your own meal</h2>
+    <input type="text" id="mfName" placeholder="Meal name (e.g. Steak &amp; chips, Takeaway)" required autocomplete="off">
+    <input type="text" id="mfIngs" placeholder="Optional shopping items (comma-separated)" autocomplete="off">
+    <div class="mf-row"><span class="mf-lbl">Servings</span>${stepper(manualServings, 'compact')}</div>
+    <div class="mf-acts">
+      <button type="button" class="btn secondary" id="mfCancel">Cancel</button>
+      <button type="submit" class="btn">Add meal</button>
+    </div>
+  </form>` : '';
+
+  const bindManualForm = () => {
+    const addBtn = $view.querySelector('#openManual');
+    if (addBtn) addBtn.onclick = () => {
+      showManualForm = true;
+      renderWeek();
+      const inp = $view.querySelector('#mfName');
+      if (inp) inp.focus();
+    };
+    const form = $view.querySelector('#manualForm');
+    if (!form) return;
+    bindStepper(form, v => {
+      manualServings = v;
+      const out = form.querySelector('output');
+      if (out) out.textContent = v + 'p';
+      form.querySelector('[data-step="-1"]').disabled = v <= 1;
+      form.querySelector('[data-step="1"]').disabled = v >= 12;
+    }, () => manualServings);
+    form.querySelector('#mfCancel').onclick = () => { showManualForm = false; renderWeek(); };
+    form.onsubmit = e => {
+      e.preventDefault();
+      const title = form.querySelector('#mfName').value.trim();
+      if (!title) return;
+      customMeals.add(title, manualServings);
+      const rawIngs = form.querySelector('#mfIngs').value.trim();
+      let addedItems = 0;
+      if (rawIngs) {
+        for (const part of rawIngs.split(',')) {
+          if (extras.add(part)) addedItems++;
+        }
+      }
+      showManualForm = false;
+      toast(addedItems ? `Added meal + ${addedItems} shopping item${addedItems === 1 ? '' : 's'}` : 'Added to this week');
+      renderWeek();
+    };
+  };
+
+  if (!totalMeals) {
     $view.innerHTML = `<div class="page">
       <div class="masthead"><div><div class="eyebrow">Weekly plan</div><h1>This week</h1></div></div>
       ${syncBar()}
       <div class="empty">Nothing picked yet.<br><a class="btn" href="#/">Pick meals</a></div>
-      ${who}
+      ${showManualForm ? manualFormHtml : '<div class="stack"><button class="btn secondary block" id="openManual">' + icon.plus + ' Add your own meal</button></div>'}
+      ${statusFooter()}
     </div>`;
     bindSyncBar();
+    bindManualForm();
     return;
   }
-  const portions = w.reduce((a, x) => a + x.servings, 0);
+
+  const combined = [
+    ...w.map(x => ({ kind: 'recipe', t: x.t || 0, data: x })),
+    ...cm.map(x => ({ kind: 'custom', t: x.t || 0, data: x })),
+  ].sort((a, b) => a.t - b.t);
+  const portions = w.reduce((a, x) => a + x.servings, 0) + cm.reduce((a, x) => a + (x.servings || 2), 0);
   const onList = w.filter(x => !x.skip).length;
+  const subParts = [
+    `${totalMeals} meal${totalMeals === 1 ? '' : 's'}`,
+    `${portions} portion${portions === 1 ? '' : 's'}`,
+    w.length ? `${onList} on shopping list` : '',
+  ].filter(Boolean).join(' · ');
+
   $view.innerHTML = `<div class="page">
     <div class="masthead">
       <div>
         <div class="eyebrow">Weekly plan</div>
         <h1>This week</h1>
-        <p class="lead">${w.length} meal${w.length === 1 ? '' : 's'} · ${portions} portion${portions === 1 ? '' : 's'} · ${onList} on shopping list</p>
+        <p class="lead">${subParts}</p>
       </div>
     </div>
     ${syncBar()}
-    <div class="week-list">${w.map(x => {
-      const r = BY_ID[x.id];
+    <div class="week-list">${combined.map(item => {
+      if (item.kind === 'custom') {
+        const m = item.data;
+        return `<div class="week-card" data-cid="${esc(m.id)}">
+          <div class="custom-thumb">${icon.plate}</div>
+          <div class="grow">
+            <div class="name">${esc(m.title)}</div>
+            <div class="week-controls">
+              ${stepper(m.servings || 2, 'small')}
+              <span class="custom-tag">Own meal</span>
+            </div>
+          </div>
+          <button class="icon-btn" data-crm="${esc(m.id)}" aria-label="Remove">${icon.x}</button>
+        </div>`;
+      }
+      const x = item.data, r = BY_ID[x.id];
       return `<div class="week-card${x.skip ? ' skipped' : ''}" data-id="${r.id}">
         <a href="#/r/${r.id}"><img class="thumb" ${imgAttrs(r, true)} alt=""></a>
         <div class="grow">
@@ -625,23 +841,32 @@ function renderWeek() {
         <button class="icon-btn" data-rm="${r.id}" aria-label="Remove">${icon.x}</button>
       </div>`;
     }).join('')}</div>
+    ${showManualForm ? manualFormHtml : ''}
     <div class="stack">
+      ${!showManualForm ? `<button class="btn secondary block" id="openManual">${icon.plus} Add your own meal</button>` : ''}
       <a class="btn block" href="#/list">${icon.bag} Open shopping list</a>
       <button class="btn ghost" id="clearWeek">Clear the week</button>
     </div>
-    ${who}
+    ${statusFooter()}
   </div>`;
   hydrateImages($view);
   bindSyncBar();
-  bindStepper($view, (v, b) => { week.set(b.closest('.week-card').dataset.id, v); renderWeek(); });
+  bindManualForm();
+  $view.querySelectorAll('.week-card[data-id]').forEach(card => {
+    bindStepper(card, v => { week.set(card.dataset.id, v); renderWeek(); });
+  });
+  $view.querySelectorAll('.week-card[data-cid]').forEach(card => {
+    bindStepper(card, v => { customMeals.setServings(card.dataset.cid, v); renderWeek(); });
+  });
   $view.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { week.remove(b.dataset.rm); renderWeek(); });
+  $view.querySelectorAll('[data-crm]').forEach(b => b.onclick = () => { customMeals.remove(b.dataset.crm); renderWeek(); });
   $view.querySelectorAll('[data-list]').forEach(b => b.onclick = () => {
     const x = week.get(b.dataset.list);
     week.setSkip(b.dataset.list, !(x && x.skip));
     renderWeek();
   });
   $view.querySelector('#clearWeek').onclick = () => {
-    if (confirm('Clear all meals from this week?')) { week.clear(); renderWeek(); }
+    if (confirm('Clear all meals and extras from this week?')) { showManualForm = false; week.clear(); renderWeek(); }
   };
 }
 
@@ -709,6 +934,13 @@ function fmtTotal(it) {
 function listGroups() {
   const items = buildList();
   const groups = [];
+  const ex = extras.all();
+  if (ex.length) {
+    groups.push({
+      title: 'Extras',
+      items: ex.map(e => ({ key: 'extra|' + e.id, extraId: e.id, name: e.name, kind: 'none', total: 0, from: [], optional: false, estimated: false })),
+    });
+  }
   for (const c of CAT_ORDER) {
     const g = items.filter(i => !i.cupboard && (i.cat === c || (c === 'other' && !CAT_ORDER.includes(i.cat))));
     if (g.length) groups.push({ title: CAT_NAME[c], items: g.sort((a, b) => a.name.localeCompare(b.name)) });
@@ -721,11 +953,33 @@ let basketOpen = false;
 function renderList() {
   setTab('list');
   const all = week.all();
-  if (!all.length) {
+  const ex = extras.all();
+  const addBarHtml = `<form class="add-bar" id="addExtraForm">
+    <input type="text" id="extraInput" placeholder="Add item (e.g. milk, kitchen roll)" autocomplete="off">
+    <button type="submit" class="btn">${icon.plus} Add</button>
+  </form>`;
+  const bindAddExtra = () => {
+    const form = $view.querySelector('#addExtraForm');
+    if (!form) return;
+    form.onsubmit = e => {
+      e.preventDefault();
+      const inp = form.querySelector('#extraInput');
+      const val = inp.value.trim();
+      if (!val) return;
+      extras.add(val);
+      renderList();
+      const nextInp = $view.querySelector('#extraInput');
+      if (nextInp) nextInp.focus();
+    };
+  };
+
+  if (!all.length && !ex.length) {
     $view.innerHTML = `<div class="page">
       <div class="masthead"><div><div class="eyebrow">Supermarket run</div><h1>Shopping list</h1></div></div>
-      <div class="empty">Add meals to this week first.<br><a class="btn" href="#/">Pick meals</a></div>
+      ${addBarHtml}
+      <div class="empty">Add meals to this week or type any extra items above.<br><a class="btn" href="#/">Pick meals</a></div>
     </div>`;
+    bindAddExtra();
     return;
   }
   const groups = listGroups();
@@ -738,13 +992,13 @@ function renderList() {
   const pct = allItems.length ? Math.round((tickedCount / allItems.length) * 100) : 0;
 
   // Tap a meal to leave its ingredients off the list (same setting as the toggle on This week).
-  const meals = `<div class="count">${n} of ${all.length} meal${all.length === 1 ? '' : 's'} on the list · tap to leave one off</div>
+  const meals = all.length ? `<div class="count">${n} of ${all.length} meal${all.length === 1 ? '' : 's'} on the list · tap to leave one off</div>
     <div class="meal-chips">${all.map(w => {
       const r = BY_ID[w.id];
       return `<button class="meal-chip${w.skip ? '' : ' on'}" data-meal="${w.id}" aria-pressed="${!w.skip}">
         <img ${imgAttrs(r, true)} alt=""><span>${esc(r.title)}</span>
       </button>`;
-    }).join('')}</div>`;
+    }).join('')}</div>` : '';
 
   const bindMeals = () => $view.querySelectorAll('[data-meal]').forEach(b => b.onclick = () => {
     const x = week.all().find(w => w.id === b.dataset.meal);
@@ -755,10 +1009,13 @@ function renderList() {
   if (!groups.length) {
     $view.innerHTML = `<div class="page">
       <div class="masthead"><div><div class="eyebrow">Supermarket run</div><h1>Shopping list</h1></div></div>
-      ${meals}<div class="empty">Every meal is left off the list.</div>
+      ${meals}
+      ${addBarHtml}
+      <div class="empty">Every meal is left off the list.</div>
     </div>`;
     hydrateImages($view);
     bindMeals();
+    bindAddExtra();
     return;
   }
 
@@ -767,8 +1024,9 @@ function renderList() {
     return `<label class="check${done ? ' done' : ''}">
       <input type="checkbox" data-key="${esc(it.key)}" ${done ? 'checked' : ''}>
       <div class="grow"><div><span class="item">${esc(it.name)}</span>${it.optional ? ' <span class="from">(optional)</span>' : ''}</div>
-        <div class="from">${esc(it.from.join(', '))}</div></div>
+        ${it.from.length ? `<div class="from">${esc(it.from.join(', '))}</div>` : (it.extraId ? '<div class="from">Custom item</div>' : '')}</div>
       ${amt ? `<span class="amt">${esc(amt)}${it.estimated ? '*' : ''}</span>` : ''}
+      ${it.extraId ? `<button type="button" class="extra-rm" data-xrm="${esc(it.extraId)}" aria-label="Remove item">${icon.x}</button>` : ''}
     </label>`;
   };
 
@@ -782,6 +1040,7 @@ function renderList() {
     </div>
     <div class="prog-track"><div class="prog-fill" id="shopFill" style="width:${pct}%"></div></div>
     ${meals}
+    ${addBarHtml}
     <div class="list-actions">
       <button class="btn dark" id="share">${icon.share} Share</button>
       <button class="btn secondary" id="untick">Untick all</button>
@@ -793,7 +1052,7 @@ function renderList() {
       <summary>In basket (${tickedItems.length})</summary>
       <div class="card rows">${tickedItems.map(it => rowHtml(it, true)).join('')}</div>
     </details>` : ''}
-    <p class="footnote">* approximate amount</p>
+    ${all.length ? '<p class="footnote">* approximate amount</p>' : ''}
   </div>`;
 
   const bd = $view.querySelector('#basketDone');
@@ -820,10 +1079,17 @@ function renderList() {
       scrollTo(0, y);
     }, 220);
   });
+  $view.querySelectorAll('[data-xrm]').forEach(b => b.onclick = e => {
+    e.preventDefault();
+    e.stopPropagation();
+    extras.remove(b.dataset.xrm);
+    renderList();
+  });
   $view.querySelector('#untick').onclick = () => { basketOpen = false; store.set('checks', {}); sync.replace({ checks: {} }); renderList(); };
   $view.querySelector('#share').onclick = shareList;
   hydrateImages($view);
   bindMeals();
+  bindAddExtra();
 }
 async function shareList() {
   const checks = store.get('checks', {});
@@ -835,7 +1101,11 @@ async function shareList() {
     for (const i of todo) { const t = fmtTotal(i); lines.push('- ' + i.name + (t ? ' ' + t : '')); }
     lines.push('');
   }
-  lines.push('Meals: ' + week.onList().map(w => BY_ID[w.id].title + ' (' + w.servings + ')').join(', '));
+  const mealNames = [
+    ...week.onList().map(w => BY_ID[w.id].title + ' (' + w.servings + ')'),
+    ...customMeals.all().map(m => m.title + ' (' + (m.servings || 2) + ')'),
+  ];
+  if (mealNames.length) lines.push('Meals: ' + mealNames.join(', '));
   const text = lines.join('\n');
   if (navigator.share) {
     try { await navigator.share({ text }); } catch (e) { /* cancelled */ }
@@ -852,14 +1122,17 @@ function renderAll() {
   const tagCount = {};
   RECIPES.forEach(r => (r.tags || []).forEach(t => { tagCount[t] = (tagCount[t] || 0) + 1; }));
   const tags = Object.keys(tagCount).sort((a, b) => tagCount[b] - tagCount[a] || a.localeCompare(b));
+  const hasFavs = favs.all().some(id => BY_ID[id]);
+  if (allFilter.chip === 'f:fav' && !hasFavs) allFilter.chip = '';
+  const chipList = ['', ...(hasFavs ? ['f:fav'] : []), ...brands.map(b => 'b:' + b), ...tags.map(t => 't:' + t)];
   $view.innerHTML = `<div class="page">
     <div class="masthead"><div><div class="eyebrow">Library</div><h1>All recipes</h1></div></div>
     <div class="search">${icon.search}
       <input type="search" id="q" placeholder="Search recipes or ingredients" value="${esc(allFilter.q)}" autocomplete="off">
       <button class="s-clr" id="qClr" aria-label="Clear search" ${allFilter.q ? '' : 'hidden'}>${icon.x}</button>
     </div>
-    <div class="chips">${['', ...brands.map(b => 'b:' + b), ...tags.map(t => 't:' + t)].map(c =>
-      `<button class="chip${allFilter.chip === c ? ' on' : ''}" data-chip="${esc(c)}">${esc(c ? c.slice(2) : 'All')}</button>`).join('')}</div>
+    <div class="chips">${chipList.map(c =>
+      `<button class="chip${allFilter.chip === c ? ' on' : ''}" data-chip="${esc(c)}">${esc(!c ? 'All' : (c === 'f:fav' ? '★ Favourites' : c.slice(2)))}</button>`).join('')}</div>
     <div class="count" id="count"></div>
     <div class="grid" id="allGrid"></div>
   </div>`;
@@ -869,6 +1142,7 @@ function renderAll() {
     qClr.hidden = !allFilter.q;
     const q = allFilter.q.trim().toLowerCase();
     const list = RECIPES.filter(r => {
+      if (allFilter.chip === 'f:fav' && !favs.has(r.id)) return false;
       if (allFilter.chip.startsWith('b:') && r.source.brand !== allFilter.chip.slice(2)) return false;
       if (allFilter.chip.startsWith('t:') && !(r.tags || []).includes(allFilter.chip.slice(2))) return false;
       if (!q) return true;
@@ -913,6 +1187,7 @@ function renderRecipe(id) {
     const prevNotes = $view.querySelector('details.notes');
     if (prevNotes) notesOpen = prevNotes.open;
     const inWeek = week.get(id);
+    const isFav = favs.has(id);
     const done = store.get(doneKey, []);
     const prep = store.get(prepKey, []);
     const main = r.ingredients.filter(i => !i.staple || i.qty);
@@ -922,7 +1197,8 @@ function renderRecipe(id) {
     const pct = r.steps.length ? Math.round((done.length / r.steps.length) * 100) : 0;
     const showIngs = recipeSection === 'all' || recipeSection === 'ings';
     const showMethod = recipeSection === 'all' || recipeSection === 'method';
-    const subtitleParts = [r.source && r.source.brand, r.subtitle].filter(Boolean).join(' · ');
+    const lastMs = store.get('history', {})[id];
+    const subtitleParts = [r.source && r.source.brand, r.subtitle, lastMs ? 'Last picked ' + fmtAgo(lastMs).toLowerCase() : ''].filter(Boolean).join(' · ');
 
     $view.innerHTML = `<div class="recipe-shell" id="recipeShell">
       <div class="r-hero">
@@ -931,7 +1207,10 @@ function renderRecipe(id) {
         <div class="r-hero-melt"></div>
         <div class="r-floatbar">
           <button class="r-back glass-pill" id="rBack" aria-label="Back">${icon.back}</button>
-          <span class="r-awake glass-pill" id="awake" hidden>Screen on</span>
+          <div class="r-float-right">
+            <span class="r-awake glass-pill" id="awake" hidden>Screen on</span>
+            <button class="r-fav glass-pill${isFav ? ' on' : ''}" id="rFav" aria-label="${isFav ? 'Remove favourite' : 'Add favourite'}" aria-pressed="${isFav}">${icon.star}</button>
+          </div>
         </div>
       </div>
 
@@ -1029,6 +1308,11 @@ function renderRecipe(id) {
     if (det) det.ontoggle = () => { notesOpen = det.open; };
 
     $view.querySelector('#rBack').onclick = () => { if (history.length > 1) history.back(); else location.hash = '#/'; };
+    $view.querySelector('#rFav').onclick = () => {
+      const on = favs.toggle(id);
+      toast(on ? 'Added to favourites' : 'Removed from favourites');
+      const y = scrollY; draw(); scrollTo(0, y);
+    };
     $view.querySelector('#rCook').onclick = () => {
       recipeSection = 'method';
       draw();
@@ -1288,9 +1572,23 @@ async function boot() {
 }
 boot();
 
+if ('caches' in window) {
+  caches.keys().then(ks => {
+    const latest = ks.filter(k => k.startsWith('recipes-v')).sort().pop();
+    if (latest) {
+      LIVE_VERSION = latest.slice('recipes-'.length);
+      if ((location.hash.replace(/^#/, '') || '/') === '/week') {
+        const v = $view.querySelector('.status-ver');
+        if (v) v.textContent = 'Build ' + LIVE_VERSION;
+      }
+    }
+  }).catch(() => {});
+}
+
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   // Check for a new version on open, whenever the app comes back to the front, and every 30 min.
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+    SW_REG = reg;
     const check = () => reg.update().catch(() => {});
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
     setInterval(check, 30 * 60 * 1000);
