@@ -33,12 +33,14 @@ Raw photos and transcripts must never be committed. GitHub Pages publishes the w
 
 ### Privacy (password lock)
 
-The site is public but its content is encrypted. `tools/build.py` encrypts all recipe data and images with AES-GCM, using a key derived from the passphrase in `.passphrase`. That file is gitignored and the human writes it. Never read it, print it or ask for it. The output goes to `vault/` (recipes.bin, i/<hash>.bin, meta.json). The app asks for the password once per phone and decrypts in the browser.
+The site is public but its content is encrypted. `tools/build.py` encrypts all recipe data and images with AES-GCM, using a key derived from the passphrase in `.passphrase`. That file is gitignored and the human writes it. Never read it, print it or ask for it. A cloud session gets the same passphrase from the `RX_PASSPHRASE` environment variable, which the human sets in the cloud environment's settings; never print that either (no bare `env`/`printenv`/`set`, no `echo`), and only test whether it is set. The output goes to `vault/` (recipes.bin, i/<hash>.bin, meta.json). The app asks for the password once per phone and decrypts in the browser.
 
-- **Only `vault/` and the app shell are committed.** `recipes/`, `images/`, `data/`, `transcripts/`, `work/` and `REVIEW.md` are gitignored and stay on this PC. Never commit plaintext recipe content or photos.
+- **Only `vault/` and the app shell are committed.** `recipes/`, `images/`, `data/`, `transcripts/`, `work/` and `REVIEW.md` are gitignored and are never pushed. Never commit plaintext recipe content or photos.
+- **Two places can publish** (the PC and cloud sessions), and the published `vault/` on `main` is the shared copy. Always pull `main`, then run `python tools/unvault.py`, before changing any recipe or image. It brings `recipes/` and `images/` up to date and keeps unpublished local edits. `build.py` refuses to run if this copy is behind.
+- **Deleting a recipe:** `python tools/build.py --remove <id>`. Deleting the file alone makes the build stop.
 - **Recovery:** on a new machine, clone the repo, write `.passphrase`, then run `python tools/unvault.py`. That rebuilds `recipes/` and `images/`.
-- **Changing the password:** edit `.passphrase` and run build.py. It makes a new key, and both phones will need the new password.
-- **Testing locally:** don't build with a test passphrase (`RX_PASSPHRASE`). The next real build would then rotate the salt, which makes both phones ask for the password again. To test locally, ask the human to unlock the preview themselves, or just check that `data/recipes.json` is correct.
+- **Changing the password:** sync first with the old one, then edit `.passphrase` and run `build.py --new-password`. Ask the human to update `RX_PASSPHRASE` in the cloud environment too. It makes a new key, and both phones will need the new password.
+- **Testing locally:** don't build this repo with a test passphrase. Test the tools on a dummy collection in a temp folder. To test locally, ask the human to unlock the preview themselves, or just check that `data/recipes.json` is correct.
 
 ## Photo intake
 
@@ -88,12 +90,17 @@ On request ("import 20 more chicken recipes", etc.):
 - Fetch politely: one page at a time per agent, and no crawling beyond the listed recipes.
 - `--match` is tested against the title plus the "with …" headline, because sides like rice are often only in the headline. `--pages` adds category slugs (e.g. `pasta-recipes,thai-recipes`); `rice-recipes` and `chicken-pasta-recipes` don't carry listings.
 
-### Importing in a cloud session (PC off)
+### Adding recipes in a cloud session (from the phone, PC off)
 
-A claude.ai cloud session has no `.passphrase` and no `recipes/`, so it can't build or check for duplicates. It does the import and review there, then:
-1. `python3 tools/bundle.py pack <name> <ids…>` writes `incoming/<name>.bin`, encrypted with a fresh random key that is printed once. It also includes `incoming/<name>-review.md` if present. Commit and push the .bin to the session's branch, and give the key to the human in chat only.
-2. On the PC: fetch and merge that branch, then run `python tools/bundle.py unpack incoming/<name>.bin <key>`. This skips recipes already in the app and appends the review notes to REVIEW.md. Then validate, build, delete the .bin, and deploy.
+Needs `RX_PASSPHRASE`. Check with `[ -n "$RX_PASSPHRASE" ] && echo set`. If it isn't set, tell the human to add it in the cloud environment's settings and start a new thread (running sessions don't pick it up). Never take the passphrase in chat.
+1. Start from the latest `main`, then `python3 tools/unvault.py`. This restores every recipe, so duplicates can be checked and existing recipes edited.
+2. Add or edit the recipe as usual (card photo, URL or home recipe). Resize the hero image to 800px. Run `validate.py`, then `build.py`.
+3. Check `git status` shows only `vault/`, `sw.js` and any intended tool changes. Commit, push the session's branch and open a PR. Neither the commit message nor the PR may contain recipe content or photos.
+4. Merging the PR publishes it. Merge it yourself only if the human asked in that thread for the recipe to be published; otherwise give them the link.
+5. If another publish landed first, the encrypted files conflict and can't be merged by hand. Keep your new recipe files, reset the branch to the latest `main`, run `unvault.py`, then build again.
 - The cloud environment "recipes" allows www.hellofresh.co.uk and img.hellofresh.com. Other sites must be added to its allowed hosts first.
+- Transcripts and REVIEW.md aren't in the vault. In a cloud session, put the FYIs (substitutions, estimates) in the reply instead.
+- **Fallback without the passphrase:** `python3 tools/bundle.py pack <name> <ids…>` writes an encrypted `incoming/<name>.bin` and prints a one-time key for the human. On the PC, `bundle.py unpack` it after syncing, then build, delete the .bin and deploy.
 
 ### Pilot first
 
@@ -216,7 +223,7 @@ Both phones share one Firestore document (`shared/home`) in the Firebase project
 
 - Use a public GitHub repo with GitHub Pages serving from the root of `main`.
 - The human is new to git. Do the git and `gh` work for them, explaining only what they must do themselves (e.g. `gh auth login` in the browser).
-- Deploying means: build, validate, commit, push. Then give them the live URL.
+- Deploying means: pull `main`, `unvault.py`, validate, build, commit, push. Then give them the live URL.
 - Git and gh live in `C:\Program Files\Git\cmd` and `C:\Program Files\GitHub CLI`, which aren't on the tool shell's PATH, so add them to `$env:Path` in each call. Write commit messages to a file without a BOM and use `git commit -F`.
 
 ### Home recipes (written from scratch)
