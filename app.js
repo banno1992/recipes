@@ -75,7 +75,10 @@ window.addEventListener('online', refresh);
 window.addEventListener('offline', refresh);
 
 function syncBar() {
-  if (sync.status === 'out') return `<div class="syncbar"><span>Sign in to share picks and the list between phones.</span><button class="btn secondary" id="syncIn">Sign in with Google</button></div>`;
+  if (sync.status === 'out') {
+    if (store.get('hideSyncBar', false)) return '';
+    return `<div class="syncbar"><span>Sign in to share picks and the list between phones.</span><div class="syncbar-acts"><button class="btn secondary" id="syncIn">Sign in with Google</button><button class="icon-btn" id="syncHide" aria-label="Dismiss">${icon.x}</button></div></div>`;
+  }
   if (sync.status === 'denied') return `<div class="syncbar"><span>${esc(sync.user ? sync.user.email : 'This account')} isn't allowed to sync yet.</span><button class="btn ghost" id="syncOut">Sign out</button></div>`;
   if (sync.status === 'error') return `<div class="syncbar"><span>Sync isn't working right now. Changes are saved on this phone.</span></div>`;
   return '';
@@ -87,11 +90,13 @@ function statusFooter() {
   else if (sync.status === 'in' && sync.user) { dot = 'ok'; label = 'Synced · ' + sync.user.name; }
   else if (sync.status === 'loading') { label = 'Connecting…'; }
   else if (sync.status === 'error') { dot = 'warn'; label = 'Sync issue · local copy'; }
-  const signOutBtn = (sync.status === 'in' && sync.user) ? `<span>·</span><button class="linkish" id="syncOut">Sign out</button>` : '';
+  const authBtn = (sync.status === 'in' && sync.user)
+    ? `<span>·</span><button class="linkish" id="syncOut">Sign out</button>`
+    : (sync.status === 'out' && store.get('hideSyncBar', false) ? `<span>·</span><button class="linkish" id="syncInFooter">Sign in</button>` : '');
   return `<div class="status-footer">
     <div class="status-row">
       <span class="status-pill"><span class="status-dot ${dot}"></span>${esc(label)}</span>
-      ${signOutBtn}
+      ${authBtn}
     </div>
     <div class="status-row">
       <span class="status-ver">Build ${esc(LIVE_VERSION)}</span>
@@ -101,9 +106,12 @@ function statusFooter() {
   </div>`;
 }
 function bindSyncBar() {
-  const i = $view.querySelector('#syncIn'), o = $view.querySelector('#syncOut'), u = $view.querySelector('#checkUpdate');
-  if (i) i.onclick = () => window.rxFire && window.rxFire.signIn();
+  const i = $view.querySelector('#syncIn'), ift = $view.querySelector('#syncInFooter'), o = $view.querySelector('#syncOut'), h = $view.querySelector('#syncHide'), u = $view.querySelector('#checkUpdate');
+  const doSignIn = () => window.rxFire && window.rxFire.signIn();
+  if (i) i.onclick = doSignIn;
+  if (ift) ift.onclick = doSignIn;
   if (o) o.onclick = () => window.rxFire && window.rxFire.signOut();
+  if (h) h.onclick = () => { store.set('hideSyncBar', true); refresh(); };
   if (u) u.onclick = async () => {
     if (!SW_REG) { toast('Offline mode not active'); return; }
     u.textContent = 'Checking…';

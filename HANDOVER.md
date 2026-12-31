@@ -46,10 +46,11 @@ Summary of the PWA UI upgrade shipped to `main` so future sessions know what cha
    - **Routing:** Replaced `setHeader()` with `setTab(tab, inRecipe)`, which toggles `body.in-recipe` (hiding the floating dock and adjusting toast/timer bottom offsets).
 
 5. **`sw.js`**
-   - Bumped `VERSION` to `'v20261207-105000'` so phones fetch the updated shell and new Botanical Olive icons immediately.
+   - Bumped `VERSION` to `'v20261231-161000'` so phones fetch the updated shell and new Botanical Olive icons immediately.
    - Changed `install` image precaching from an unbounded `Promise.all` to **batches of 8** with per-image error handling so a single flaky mobile fetch can never abort an app shell update (any missed image falls back to runtime cache-first).
 
-6. **Performance, reliability & UX features (2026-12-06 / 2026-12-07)**
+6. **Performance, reliability & UX features (2026-12-06 / 2026-12-31)**
+   - **iOS install polish & dismissible sync bar (`index.html`, `app.js`, `styles.css`):** Pointed `apple-touch-icon` to full-bleed `icons/icon-maskable-512.png` (avoids black corners on iPhone) and added `apple-mobile-web-app-*` standalone meta tags. Added an `×` dismiss button on the signed-out sync prompt (saved per-phone as `rx.hideSyncBar`) with a fallback `Sign in` link in the `This week` status footer; signed-in phones are unaffected.
    - **Custom shopping items (`extras`, synced via Firestore):** Added `+ Add item` bar at the top of `Shop` (usable even with 0 meals planned). Items appear in an `Extras` group at the top, auto-sink into `In basket (N)` when ticked (under `checks['extra|' + id]`), have a quick `×` delete button, and appear under `EXTRAS` in WhatsApp share text.
    - **Manual meals on `This week` (`customMeals`, synced via Firestore):** Added `+ Add your own meal` inline form on `This week` for ad-hoc meals not in the vault (name, servings stepper, plus optional comma-separated shopping items that auto-add to `extras`). Displayed chronologically alongside recipe meals with a plate monogram badge, counted in the `Week` dock badge and WhatsApp share `Meals:` line, and cleared on `Clear the week`.
    - **Favourites (`favs`, synced via Firestore) & Last-picked hints:** Star button added to both the Recipe View floating bar (`#rFav`) and Picker Bottom Sheet (`#sFav`); golden `★` badge shown on tiles; `★ Favourites` filter chip added to both Picker and `All` (auto-hidden when 0 favourites). Pick cards show `fmtAgo(history[id])` (e.g. `5 wks ago`, `Not tried yet`) and Recipe View subtitle notes when last picked.
