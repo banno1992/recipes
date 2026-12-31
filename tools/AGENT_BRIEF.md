@@ -28,7 +28,7 @@ Per card:
 1. Pick `id`: kebab-case of the main title (no subtitle), e.g. "Chicken Rogan Josh" → `chicken-rogan-josh`.
    If `recipes/<id>.json` already exists, stop on that card and report it as a possible duplicate.
 2. Transcribe verbatim to `transcripts/<id>.md` (title, subtitle, time, servings table / quantities, every step, allergens line).
-   If text is unreadable, write `[unreadable]` – never guess.
+   If text is unreadable, write `[unreadable]`; never guess in the transcript. Fill the gap in the JSON instead (see "Both").
 3. Structure into `recipes/<id>.json` per the schema. `source: {"type":"card","brand":"HelloFresh"|"Gousto","url":null}`, `image: "images/<id>.jpg"`.
 4. Hero image: open `work/card-NNN/front.jpg`, judge the dish photo's bounding box as fractions of width/height
    (just the food photo, no text, card edge or binder rings), then run
@@ -58,17 +58,22 @@ Each input is a dish name, sometimes with the human's own description in bracket
 2. `source: {"type":"home","brand":"Home","url":null}`. Add a first note:
    `{"text":"Written by Claude as a starting point. Adjust to how you make it.","fixed":false}`. No `substitution` flags needed.
 3. `transcripts/<id>.md`: the dish name and the human's description, plus one line on what you based it on.
-4. Image: the orchestrator generates the photo afterwards with Gemini (see CLAUDE.md), so agents may skip this step.
+4. Image: the human generates the photo afterwards from a prompt the orchestrator writes (see CLAUDE.md), so agents may skip this step.
    If you are asked for one, take it from Wikimedia Commons (openly licensed): search with the API, e.g.
    `https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=6&gsrsearch=<dish>%20filetype:bitmap&gsrlimit=15&prop=imageinfo&iiprop=url|extmetadata&iiurlwidth=1200`
    (User-Agent: `RecipeApp/1.0 (personal recipe app)`; never add an email). Download a few candidates and LOOK at them.
    Pick one that clearly shows the finished dish, appetising, plated, not a packet or a menu. Save as 800px JPEG q80 to
    `images/<id>.jpg` and add a note `{"text":"Photo: <file title>, <author>, <licence>, Wikimedia Commons","fixed":false}`.
-   If nothing suitable exists, don't save an image; report `image: none` and the orchestrator generates one with Gemini.
+   If nothing suitable exists, don't save an image; report `image: none` and the orchestrator adds a stand-in.
 5. If an input is a URL or PDF, it's a real recipe: transcribe it as a web input (brand = the publisher) instead.
 
 ## Both
-- Never invent content. Branded sachets/pastes → apply the standard swaps in CLAUDE.md; anything else, choose a
+- Don't make up or change content, except for the swaps and gaps below and any change the orchestrator passes on from the human.
+- Missing amounts, times or other details: use the source if it settles it (note with `fixed: true`). Otherwise compare a few similar
+  recipes online and use a best guess: `"estimated": true` on the ingredient if it's an amount, always a note starting `Estimated:`, and
+  report it under `estimates`. Don't leave it blank.
+- If a video and its caption disagree, use the caption and mention the difference in `notes`.
+- Branded sachets/pastes → apply the standard swaps in CLAUDE.md; anything else, choose a
   sensible UK supermarket equivalent, mark `substitution: true`, keep `original`, and report it.
   When the source states a sachet's weight/volume (web pages often do, e.g. "10 grams Chicken Stock Paste"), use it rather than a guess.
 - Tags: 2–4 lowercase, main protein first (`chicken`, `beef`, `pork`, `lamb`, `fish`, `veggie`), then dish type/cuisine.
@@ -84,5 +89,5 @@ Each input is a dish name, sometimes with the human's own description in bracket
   subs: <original> → <swap>; ...
   estimates: <item> <value>; ...
   new aliases: "<seen>" → "<canonical>"
-  flags: <anything unreadable, missing, ambiguous, or a possible duplicate>
+  flags: <anything unreadable, ambiguous, or a possible duplicate>
 ```
