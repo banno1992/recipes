@@ -204,7 +204,7 @@ Plain HTML/CSS/JS with no framework and no build step beyond `tools/build.py`, w
   - Leave staples out. Put cupboard items in a separate "Check the cupboard" section.
   - Make each item a tickable checkbox; ticks are shared between phones. Ticked items automatically sink into a collapsible "In basket (N)" section at the bottom so remaining aisle items stay at the top.
   - Add a Share button using the Web Share API with plain text, so it works on WhatsApp.
-- **All recipes:** a searchable full-bleed photo grid (with clear button) and `★ Favourites`/brand/tag filter chips.
+- **All recipes:** a searchable full-bleed photo grid (with clear button) and `★ Favourites`/brand/tag filter chips. Search ranks title matches first (exact, starts with, phrase, all words), then subtitle and tags, then ingredients, under an "Other matches" heading. It ignores plurals, accents and punctuation.
 - **Recipe view:** full-bleed hero image with floating frosted Back button, Wake Lock (`Screen on`) pill, and Favourite (`★`) toggle, dissolving into an adaptive dish-sampled dark backdrop (`sampleDishTint` via local `<canvas>`), hairline stats strip, and 3 frosted quick-action tiles (`Cook mode`, `Add week`/`In week`, `Servings`). Below sits a rounded cooking sheet with an `All | Ingredients | Method` switcher, servings stepper, tap-to-tick prep ingredients, progress bar, active "Up next" step highlight, pill-highlighted inline scaled amounts, and timers that also dock into a persistent floating live timer bar (`#floatTimer`) across scrolls and tabs.
   - The screen stays awake while it's open, using the Wake Lock API. Re-acquire the lock on `visibilitychange` and show the floating indicator.
   - Tap a step to mark it done, and tap a timer to start it.
