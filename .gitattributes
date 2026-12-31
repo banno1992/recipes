@@ -1,0 +1,2 @@
+*.bin binary
+tools/hooks/* text eol=lf
