@@ -10,7 +10,18 @@ Core jobs:
 ## Working style
 
 - Solve problems yourself where a sensible person would. Only flag what genuinely needs a human decision.
-- Never invent recipe content. Don't change the recipe beyond formatting, except for the specific substitutions and fixes allowed below, and record every one of those.
+- Don't make up or change recipe content beyond formatting, except for the substitutions, fixes and estimated gaps allowed below, and any change the human asks for. Record every one of those.
+
+### Standing rules for new recipes
+
+The human set these on 2026-12-31. They apply whenever they send a recipe (link, social media post, photo or text), on the PC or in a cloud session.
+- **Always add it and publish it** to the live app without checking first. This covers recipes and their photos, not changes to the app, the tools or this guide. The sync, build and leak checks below still apply.
+- **Video and caption disagree:** use the caption, and mention the difference in the recipe's `notes`.
+- **Missing amounts, times or other details:** compare similar recipes online and fill the gap with a best guess. Don't leave it blank or ask. Mark it as estimated (see "Gaps" under Rewriting rules) and tell the human what was guessed.
+- **Changes written next to the link**, such as "with chicken" or "serves 2": apply them and record them in `notes`.
+- **Photo:** the human always generates it themselves. Every time, reply with a ready-to-paste Gemini prompt in a code block that matches the finished recipe. Publish with the original photo in the meantime, then swap theirs in when they send it.
+  - The prompt asks for: a realistic photo from directly overhead; the dish as this recipe makes it, showing only its own visible ingredients; a plain wooden table; soft daylight; square 1:1 with the whole dish inside the middle 60% (the app crops to 4:5 and 16:10); no extra garnish, hands, steam, text or logos.
+  - To swap: resize to 800px, overwrite `images/<id>.jpg`, update the recipe's "Photo:" note if it has one, then build and publish.
 - Plain, no-fluff UI copy. No blog-style text anywhere.
 
 ## Folder structure
@@ -51,7 +62,7 @@ The site is public but its content is encrypted. `tools/build.py` encrypts all r
 
 - The photos come from a Pixel phone via a Google Photos download, as JPEGs (convert HEIC/other formats if any appear). Each card is shot front first, then back, in sequence.
 - Order the photos by EXIF DateTimeOriginal, falling back to the filename. Pair them consecutively as (front, back).
-- Verify each pair by content. The front has the title, hero photo and ingredients. The back has the method, usually with the title repeated. If a pair doesn't match (a missing shot, a duplicate, a single-sided card), fix it if the fix is obvious, otherwise flag it in REVIEW.md.
+- Verify each pair by content. The front has the title, hero photo and ingredients. The back has the method, usually with the title repeated. If a pair doesn't match (a missing shot, a duplicate, a single-sided card), fix it if the fix is obvious, otherwise flag it in REVIEW.md. A missing shot is not a gap to guess: ask for the photo.
 - Hero image: find the dish photo on the front and crop it with Pillow. Resize to 800px on the long edge and save as JPEG at quality 80 or WebP in `images/<id>.jpg`. Straighten or perspective-correct only if it's easy. Otherwise a clean crop is fine.
 
 ## Processing pipeline (per recipe)
@@ -101,10 +112,10 @@ Needs `RX_PASSPHRASE`. Check with `[ -n "$RX_PASSPHRASE" ] && echo set`. If it i
 1. Start from the latest `main`, then `python3 tools/unvault.py`. This restores every recipe, so duplicates can be checked and existing recipes edited.
 2. Add or edit the recipe as usual (card photo, URL or home recipe). Resize the hero image to 800px. Run `validate.py`, then `build.py`.
 3. Check `git status` before committing. It should show only `vault/`, `sw.js` and any intended tool changes. Commit, run `python3 tools/check_safe.py`, push the session's branch and open a PR. Neither the commit message nor the PR may contain recipe content or photos.
-4. Merging the PR publishes it. Merge it yourself only if the human asked in that thread for the recipe to be published; otherwise give them the link.
+4. Merging the PR publishes it. If it contains only recipes and their photos, merge it yourself once the checks pass, without asking (see the standing rules). If it also changes the app, the tools or this guide, give the human the link and let them decide.
 5. If another publish landed first, the encrypted files conflict and can't be merged by hand. Keep your new recipe files, reset the branch to the latest `main` (this leaves the gitignored recipe files alone), run `unvault.py`, then build again.
 - The cloud environment "recipes" allows www.hellofresh.co.uk and img.hellofresh.com. Other sites must be added to its allowed hosts first.
-- Transcripts and REVIEW.md aren't in the vault. In a cloud session, put the FYIs (substitutions, estimates) in the reply instead.
+- Transcripts and REVIEW.md aren't in the vault. In a cloud session, put the FYIs (substitutions, estimates) and the image prompt in the reply instead.
 - **Fallback without the passphrase:** `python3 tools/bundle.py pack <name> <ids…>` writes an encrypted `incoming/<name>.bin` and prints a one-time key for the human. On the PC, `bundle.py unpack` it after syncing, then build, delete the .bin and deploy.
 
 ### Pilot first
@@ -123,7 +134,8 @@ Before any bulk run, process only the pilot cards in inbox/ (a handful across di
 - **Branded sachets and pastes** ("Gousto spice blend", "stock paste sachet", "Bengali curry paste") get swapped for a logical real-world equivalent you can buy at a UK supermarket. Do this without asking. Examples: a stock paste sachet becomes "1 chicken stock pot"; a spice blend becomes "1 tsp ground cumin, ½ tsp smoked paprika" based on the dish and what the card says the blend contains. Store the original text in `original` and set `substitution: true`. List every substitution in REVIEW.md as an FYI, not as a question.
 - **Staples:** oil, salt, pepper and water are `staple: true`. They show in the recipe but never in the shopping list.
 - **Cupboard items** such as sugar, soy sauce, flour, butter and honey (often listed as "from your cupboard") are `cupboard: true`. They go in a "Check the cupboard" section of the shopping list.
-- **Fixes:** fill a genuinely missing detail (oven temp, missing amount) only if it is unambiguous from the card itself, and record it in `notes` with `fixed: true`. Otherwise flag it.
+- **Fixes:** fill a genuinely missing detail (oven temp, missing amount) from the card itself where it is unambiguous there, and record it in `notes` with `fixed: true`.
+- **Gaps:** if the source doesn't settle a missing amount, time or other detail, compare a few similar recipes online and use a best guess. Set `"estimated": true` on the ingredient if it's an amount. Always add a note, e.g. `{"text":"Estimated: simmer for 20 minutes (not given in the original)","fixed":false}`. List every guess in REVIEW.md and in the reply, as an FYI, not as a question.
 - **Steps:** keep the card's wording and order. You may split a long step or tidy the grammar. Add `timer_seconds` where a step has an explicit time.
 
 ## Schema (`recipes/<id>.json`)
@@ -233,10 +245,10 @@ Both phones share one Firestore document (`shared/home`) in the Firebase project
 
 ### Home recipes (written from scratch)
 
-The human can list dishes they cook without a recipe and ask for them to be written. This is the only exception to "never invent recipe content".
+The human can list dishes they cook without a recipe and ask for them to be written. This is the only case where a whole recipe is made up; anything else follows its source.
 - Agents follow "Home inputs" in `tools/AGENT_BRIEF.md`.
 - They use `source.type: "home"` and brand "Home", and the recipe's first note says it was written by Claude as a starting point.
-- Photos: generate them with Gemini in the browser (same setup as the card clean-up below). Use a text prompt that describes the plated dish from the recipe's own ingredients, as an overhead meal-kit-style photo. Save to `images/<id>.jpg` at 800px, and add a note `{"text":"Photo: generated with Gemini","fixed":false}`. Existing Wikimedia photos (credited in the notes) can stay. `tools/title_tile.py` is only a last-resort stand-in.
+- Photos: the human generates them from the prompt you give (see the standing rules). There is no original photo, so publish with a `tools/title_tile.py` stand-in. When theirs arrives, swap it in and add a note `{"text":"Photo: generated with Gemini","fixed":false}`. Existing Wikimedia photos (credited in the notes) can stay.
 - A recipe the human says exists somewhere (a note, a PDF) is never written from scratch. Ask for it, or transcribe the source.
 
 ### Cleaning up card hero photos (Gemini)
@@ -254,8 +266,11 @@ Card hero photos are often washed out. The human chose to regenerate them with N
 
 ## Adding recipes later
 
+The standing rules for new recipes (under Working style) apply to all of these.
+
 - **Photo:** drop it in inbox/ and run the same pipeline.
 - **URL:** fetch the page and prefer its embedded schema.org `Recipe` JSON-LD. Take only the title, ingredients, method, servings, time and main image, and ignore all blog content. Apply the same rewriting rules and schema, with `source.type: "web"` and the URL.
+- **Social media post:** take the recipe from the caption, and check the video against it. Use `source.type: "web"` and the post's URL.
 
 ## Future (do not build yet)
 
