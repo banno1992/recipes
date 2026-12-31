@@ -1,0 +1,5 @@
+#!/bin/sh
+# Stops a push that would publish private files. Turned on by tools/unvault.py.
+cd "$(git rev-parse --show-toplevel)" || exit 1
+if command -v python >/dev/null 2>&1; then exec python tools/check_safe.py; fi
+exec python3 tools/check_safe.py
