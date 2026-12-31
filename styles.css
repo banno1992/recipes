@@ -149,6 +149,7 @@ body.locked-app .dock-wrap { display: none; }
 /* Full-bleed photographic editorial grid (Pick & All) */
 .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .grid.one { grid-template-columns: 1fr; }
+.grid-head { grid-column: 1 / -1; margin: 10px 4px 0; font-size: 17px; }
 .tile {
   position: relative; display: block; width: 100%; padding: 0; border: 0; text-align: left;
   aspect-ratio: 4 / 5;

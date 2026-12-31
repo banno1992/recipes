@@ -1124,6 +1124,37 @@ async function shareList() {
 
 /* ---------- all recipes ---------- */
 let allFilter = { q: '', chip: '' };
+const searchNorm = t => (t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f'’]/g, '')
+  .replace(/[^a-z0-9]+/g, ' ').trim();
+// Ranks recipes for a search: { names, others }, best match first. Ties keep the A–Z order.
+// names = found in the title; others = found with the help of the subtitle, tags or ingredients.
+function searchRecipes(list, query) {
+  const q = searchNorm(query);
+  if (!q) return { names: list, others: [] };
+  // Drop plural endings so "beans" also finds "bean".
+  const words = q.split(' ').map(w => w.length > 3 ? w.replace(/(oes|s)$/, m => m === 'oes' ? 'o' : '') : w);
+  const phrase = new RegExp('\\b' + words.join('(?:e?s)? '));
+  const starts = words.map(w => new RegExp('\\b' + w));
+  const allStart = t => starts.every(re => re.test(t));
+  const rank = r => {
+    const title = searchNorm(r.title);
+    if (title === q) return 0;
+    const at = title.search(phrase);
+    if (at === 0) return 1;
+    if (at > 0) return 2;
+    if (allStart(title)) return 3;
+    if (title.includes(q)) return 4; // mid-word, e.g. "burger" in "cheeseburger"
+    const about = searchNorm([r.title, r.subtitle, ...(r.tags || [])].join(' '));
+    if (allStart(about)) return 5;
+    const ings = r.ingredients.map(i => searchNorm(i.name));
+    if (ings.some(n => phrase.test(n))) return 6;
+    const all = about + ' ' + ings.join(' ');
+    if (allStart(all)) return 7;
+    return words.every(w => all.includes(w)) ? 8 : -1;
+  };
+  const hits = list.map(r => ({ r, n: rank(r) })).filter(h => h.n >= 0).sort((a, b) => a.n - b.n);
+  return { names: hits.filter(h => h.n <= 4).map(h => h.r), others: hits.filter(h => h.n > 4).map(h => h.r) };
+}
 function renderAll() {
   setTab('all');
   const brands = [...new Set(RECIPES.map(r => r.source.brand).filter(Boolean))].sort();
@@ -1148,18 +1179,20 @@ function renderAll() {
   const qClr = $view.querySelector('#qClr');
   const draw = () => {
     qClr.hidden = !allFilter.q;
-    const q = allFilter.q.trim().toLowerCase();
-    const list = RECIPES.filter(r => {
+    const pool = RECIPES.filter(r => {
       if (allFilter.chip === 'f:fav' && !favs.has(r.id)) return false;
       if (allFilter.chip.startsWith('b:') && r.source.brand !== allFilter.chip.slice(2)) return false;
       if (allFilter.chip.startsWith('t:') && !(r.tags || []).includes(allFilter.chip.slice(2))) return false;
-      if (!q) return true;
-      const hay = [r.title, r.subtitle || '', ...(r.tags || []), ...r.ingredients.map(i => i.name)].join(' ').toLowerCase();
-      return q.split(/\s+/).every(w => hay.includes(w));
+      return true;
     });
-    $view.querySelector('#count').textContent = list.length + ' recipe' + (list.length === 1 ? '' : 's');
+    const { names, others } = searchRecipes(pool, allFilter.q);
+    const total = names.length + others.length;
+    $view.querySelector('#count').textContent = total + ' recipe' + (total === 1 ? '' : 's');
     const grid = $view.querySelector('#allGrid');
-    grid.innerHTML = list.map(r => tile(r).replace('data-open=', 'data-go=')).join('');
+    const tiles = rs => rs.map(r => tile(r).replace('data-open=', 'data-go=')).join('');
+    grid.innerHTML = tiles(names)
+      + (names.length && others.length ? '<h2 class="grid-head">Other matches</h2>' : '')
+      + tiles(others);
     hydrateImages(grid);
     grid.querySelectorAll('[data-go]').forEach(t => {
       const go = () => { location.hash = '#/r/' + t.dataset.go; };
