@@ -122,8 +122,9 @@ def snapshot(recipes, images, removed):
     return {"vault": vault_id(), "recipes": recipes, "images": images, "removed": removed}
 
 
-def img_name(rid):
-    return "vault/i/" + hashlib.sha256(("img:" + rid).encode()).hexdigest()[:20] + ".bin"
+def img_name(rid, sealed):
+    # The name changes with the photo: phones keep images they already have by name.
+    return "vault/i/" + hashlib.sha256(("img:" + rid + ":").encode() + sealed).hexdigest()[:20] + ".bin"
 
 
 def write_if_changed(path, data):
@@ -196,8 +197,9 @@ def main():
         src = os.path.join(ROOT, r["image"])
         blob = open(src, "rb").read()
         hashes[r["id"]] = hashlib.sha256(blob).hexdigest()
-        out = img_name(r["id"])
-        write_if_changed(os.path.join(ROOT, out), seal(key, blob))
+        sealed = seal(key, blob)
+        out = img_name(r["id"], sealed)
+        write_if_changed(os.path.join(ROOT, out), sealed)
         r["image"] = out
         images.append(out)
         keep.add(os.path.normcase(os.path.join(ROOT, out)))
